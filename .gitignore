@@ -1,0 +1,62 @@
+# Android & Gradle build outputs
+.gradle/
+build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+*.hprof
+.kotlin/
+
+# Local Gradle & Android SDK configuration
+local.properties
+
+# Logs & crash reports
+*.log
+hs_err_pid*
+replay_pid*
+
+# Signing keys & local environment secrets
+*.jks
+*.keystore
+keystore.properties
+signing.properties
+.env
+.env.*
+!.env.example
+
+# IDEs & Editors
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+*.swp
+*.swo
+*~
+
+# Design tool temporary/backup files (Astah)
+*.asta.bak
+*.asta.lock
+
+# Temporary & backup files
+*.tmp
+*.temp
+*.bak
+*.orig
+
+# Operating System files
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+*.lnk
+.directory
