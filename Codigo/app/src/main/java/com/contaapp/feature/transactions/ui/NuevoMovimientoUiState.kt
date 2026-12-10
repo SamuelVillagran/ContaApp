@@ -1,0 +1,39 @@
+package com.contaapp.feature.transactions.ui
+
+import com.contaapp.core.domain.model.TipoMovimiento
+import java.util.UUID
+
+private val HEX_COLOR_REGEX = Regex("^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$")
+
+data class EtiquetaCategoriaUi(
+    val id: UUID,
+    val nombre: String,
+    val colorHex: String,
+) {
+    init {
+        require(nombre.isNotBlank()) {
+            "El nombre de la categoría no puede estar vacío"
+        }
+        require(colorHex.matches(HEX_COLOR_REGEX)) {
+            "El color debe tener formato hexadecimal válido (#RRGGBB o #AARRGGBB): '$colorHex'"
+        }
+    }
+}
+
+data class NuevoMovimientoUiState(
+    val montoTexto: String = "",
+    val tipo: TipoMovimiento = TipoMovimiento.EGRESO,
+    val categorias: List<EtiquetaCategoriaUi> = emptyList(),
+    val categoriaSeleccionadaId: UUID? = null,
+    val descripcion: String = "",
+    val tieneComprobanteAdjunto: Boolean = false,
+    val mensajeAviso: String? = null,
+) {
+    val montoCentavos: Long?
+        get() = parsearMontoACentavos(montoTexto)
+
+    val puedeGuardar: Boolean
+        get() = montoCentavos != null &&
+            descripcion.isNotBlank() &&
+            categoriaSeleccionadaId != null
+}

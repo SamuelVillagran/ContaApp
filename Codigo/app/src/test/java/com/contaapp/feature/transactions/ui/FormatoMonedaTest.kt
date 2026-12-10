@@ -2,6 +2,7 @@ package com.contaapp.feature.transactions.ui
 
 import com.contaapp.core.domain.model.TipoMovimiento
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
@@ -44,5 +45,25 @@ class FormatoMonedaTest {
     fun `formatearMontoCentavos incluye decimales cuando hay centavos distintos de cero`() {
         assertEquals("$ 123,45", formatearMontoCentavos(12_345L))
         assertEquals("$ 100,05", formatearMontoCentavos(10_005L))
+    }
+
+    @Test
+    fun `parsearMontoACentavos convierte enteros y miles a centavos`() {
+        assertEquals(5_000_000L, parsearMontoACentavos("50000"))
+        assertEquals(5_000_000L, parsearMontoACentavos("50.000"))
+        assertEquals(100_000_000L, parsearMontoACentavos("1.000.000"))
+    }
+
+    @Test
+    fun `parsearMontoACentavos convierte montos con decimales`() {
+        assertEquals(12_345L, parsearMontoACentavos("123,45"))
+        assertEquals(12_350L, parsearMontoACentavos("123,5"))
+    }
+
+    @Test
+    fun `parsearMontoACentavos devuelve null para entradas invalidas o no positivas`() {
+        listOf("", "   ", "0", "0,00", "-50", "abc", "12,345", "12,3,4").forEach { entradaInvalida ->
+            assertNull(parsearMontoACentavos(entradaInvalida))
+        }
     }
 }

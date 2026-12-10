@@ -43,7 +43,7 @@ fun formatearMontoCentavos(
     val entero = absValor / 100L
     val decimales = absValor % 100L
 
-    val simbolos = DecimalFormatSymbols(Locale("es", "CO")).apply {
+    val simbolos = DecimalFormatSymbols(Locale.forLanguageTag("es-CO")).apply {
         groupingSeparator = '.'
         decimalSeparator = ','
     }
@@ -53,5 +53,42 @@ fun formatearMontoCentavos(
         "$prefijo$ $enteroFormateado"
     } else {
         "$prefijo$ $enteroFormateado,${decimales.toString().padStart(2, '0')}"
+    }
+}
+
+fun parsearMontoACentavos(texto: String): Long? {
+    val limpio = texto
+        .trim()
+        .replace("$", "")
+        .replace(" ", "")
+        .replace(".", "")
+
+    if (limpio.isEmpty()) return null
+    if (limpio.any { !it.isDigit() && it != ',' }) return null
+
+    val partes = limpio.split(",")
+    return when (partes.size) {
+        1 -> {
+            val entero = partes[0].toLongOrNull() ?: return null
+            if (entero <= 0L) return null
+            runCatching { Math.multiplyExact(entero, 100L) }.getOrNull()
+        }
+
+        2 -> {
+            val parteEntera = partes[0]
+            val parteDecimal = partes[1]
+            if (parteDecimal.length !in 1..2 || parteDecimal.any { !it.isDigit() }) return null
+
+            val entero = if (parteEntera.isEmpty()) 0L else parteEntera.toLongOrNull() ?: return null
+            val centavos = parteDecimal.padEnd(2, '0').toLongOrNull() ?: return null
+
+            val total = runCatching {
+                Math.addExact(Math.multiplyExact(entero, 100L), centavos)
+            }.getOrNull() ?: return null
+
+            if (total > 0L) total else null
+        }
+
+        else -> null
     }
 }
