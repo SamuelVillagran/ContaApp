@@ -5,12 +5,12 @@
         android:allowBackup="true"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@style/Theme.FinanzasApp">
+        android:theme="@style/Theme.ContaApp">
 
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:theme="@style/Theme.FinanzasApp">
+            android:theme="@style/Theme.ContaApp">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
 

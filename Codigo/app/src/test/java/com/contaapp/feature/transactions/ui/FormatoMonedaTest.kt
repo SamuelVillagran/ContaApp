@@ -1,0 +1,48 @@
+package com.contaapp.feature.transactions.ui
+
+import com.contaapp.core.domain.model.TipoMovimiento
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Test
+
+class FormatoMonedaTest {
+
+    @Test
+    fun `nombreMes devuelve nombre en espanol para meses validos`() {
+        assertEquals("Enero", nombreMes(1))
+        assertEquals("Diciembre", nombreMes(12))
+    }
+
+    @Test
+    fun `nombreMes lanza excepcion cuando el mes esta fuera de rango`() {
+        listOf(0, 13).forEach { mesInvalido ->
+            assertThrows(IllegalArgumentException::class.java) {
+                nombreMes(mesInvalido)
+            }
+        }
+    }
+
+    @Test
+    fun `formatearMontoCentavos formatea cero y enteros con separador de miles`() {
+        assertEquals("$ 0", formatearMontoCentavos(0L))
+        assertEquals("$ 1.000.000", formatearMontoCentavos(100_000_000L))
+    }
+
+    @Test
+    fun `formatearMontoCentavos formatea saldo negativo sin tipo explicito`() {
+        assertEquals("- $ 50.000", formatearMontoCentavos(-5_000_000L))
+    }
+
+    @Test
+    fun `formatearMontoCentavos aplica prefijo segun TipoMovimiento`() {
+        assertEquals("+ $ 500.000", formatearMontoCentavos(50_000_000L, TipoMovimiento.INGRESO))
+        assertEquals("- $ 50.000", formatearMontoCentavos(5_000_000L, TipoMovimiento.EGRESO))
+        assertEquals("$ 250.000", formatearMontoCentavos(25_000_000L, TipoMovimiento.TRANSFERENCIA))
+    }
+
+    @Test
+    fun `formatearMontoCentavos incluye decimales cuando hay centavos distintos de cero`() {
+        assertEquals("$ 123,45", formatearMontoCentavos(12_345L))
+        assertEquals("$ 100,05", formatearMontoCentavos(10_005L))
+    }
+}

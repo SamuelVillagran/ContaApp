@@ -8,11 +8,11 @@ plugins {
 }
 
 android {
-    namespace = "com.finanzas.app"
+    namespace = "com.contaapp"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.finanzas.app"
+        applicationId = "com.contaapp"
         minSdk = 26
         targetSdk = 36
         versionCode = 1
