@@ -1,0 +1,603 @@
+package com.contaapp.feature.transactions.ui
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.contaapp.AppContainer
+import com.contaapp.core.domain.model.Categoria
+import com.contaapp.core.domain.model.MetodoPago
+import com.contaapp.core.domain.model.Perfil
+import com.contaapp.core.domain.model.TipoMovimiento
+import com.contaapp.core.domain.model.Transaccion
+import com.contaapp.core.domain.repository.CatalogoRepository
+import com.contaapp.core.domain.repository.ExportadorExcel
+import com.contaapp.core.domain.repository.ResultadoExportacion
+import com.contaapp.core.domain.repository.SesionLocalRepository
+import com.contaapp.core.domain.repository.TransaccionRepository
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
+import java.util.UUID
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class EventoExportacionUi(
+    val mensaje: String,
+    val uriArchivo: String? = null,
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class InicioViewModel(
+    private val transaccionRepository: TransaccionRepository,
+    private val catalogoRepository: CatalogoRepository,
+    private val sesionLocalRepository: SesionLocalRepository,
+    private val fechaActual: () -> LocalDate = LocalDate::now,
+    private val zonaHoraria: ZoneId = ZoneId.systemDefault(),
+    private val exportadorExcel: ExportadorExcel? = null,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) : ViewModel() {
+
+    private val hoy: LocalDate = fechaActual()
+    private val periodoActual: YearMonth = YearMonth.from(hoy)
+    private val periodoSeleccionado = MutableStateFlow(periodoActual)
+    private val anioRegistrosSeleccionado = MutableStateFlow<Int?>(null)
+
+    private val perfilesState = catalogoRepository.observarPerfiles()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val categoriasState = catalogoRepository.observarCategorias()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val metodosPagoState = catalogoRepository.observarMetodosPago()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val mostrarNuevoMovimiento = MutableStateFlow(false)
+    private val cargando = MutableStateFlow(true)
+    private val mensajeError = MutableStateFlow<String?>(null)
+    private val transaccionDetalleId = MutableStateFlow<UUID?>(null)
+    private var transaccionEnEdicion: Transaccion? = null
+
+    private val _nuevoMovimientoState = MutableStateFlow(NuevoMovimientoUiState())
+    val nuevoMovimientoState: StateFlow<NuevoMovimientoUiState> = _nuevoMovimientoState.asStateFlow()
+
+    private val _eventoExportacion = MutableStateFlow<EventoExportacionUi?>(null)
+    val eventoExportacion: StateFlow<EventoExportacionUi?> = _eventoExportacion.asStateFlow()
+
+    private val transaccionDetalleActual: StateFlow<Transaccion?> = transaccionDetalleId
+        .flatMapLatest { id ->
+            if (id == null) flowOf(null) else transaccionRepository.observarPorId(id)
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val detalleState: StateFlow<DetalleTransaccionUiState?> = combine(
+        transaccionDetalleActual,
+        categoriasState,
+        perfilesState,
+        metodosPagoState,
+    ) { transaccion, categorias, perfiles, metodosPago ->
+        transaccion?.let { tx ->
+            val categoria = categorias.firstOrNull { it.id == tx.categoriaId }
+            val perfil = perfiles.firstOrNull { it.id == tx.perfilId }
+            val metodoPago = metodosPago.firstOrNull { it.id == tx.metodoPagoId }
+            DetalleTransaccionUiState(
+                id = tx.id,
+                descripcion = tx.descripcion,
+                montoCentavos = tx.montoCentavos,
+                tipo = tx.tipo,
+                fechaFormateada = formatearFechaHoraDetalle(tx.fecha, zonaHoraria),
+                categoriaNombre = categoria?.nombre ?: "Sin categoría",
+                categoriaColorHex = categoria?.colorHex ?: COLOR_RESPALDO_HEX,
+                perfilNombre = perfil?.nombre ?: "Personal",
+                metodoPagoNombre = metodoPago?.nombre ?: "Efectivo",
+                moneda = tx.moneda,
+            )
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    private val perfilFiltroEfectivoFlow = combine(
+        perfilesState,
+        sesionLocalRepository.estadoSesion.map { it.perfilActivoId }.distinctUntilChanged(),
+    ) { perfiles, perfilActivoId ->
+        if (perfilActivoId != null && perfiles.any { it.id == perfilActivoId }) {
+            perfilActivoId
+        } else {
+            null
+        }
+    }.distinctUntilChanged()
+
+    private val transaccionesDelMesFlow = combine(
+        periodoSeleccionado,
+        perfilFiltroEfectivoFlow,
+    ) { periodo, perfilId ->
+        periodo to perfilId
+    }.flatMapLatest { (periodo, perfilId) ->
+        transaccionRepository.observarDelMes(
+            mes = periodo.monthValue,
+            anio = periodo.year,
+            perfilId = perfilId,
+        )
+    }
+
+    private data class DatosBaseInicio(
+        val periodo: YearMonth,
+        val perfiles: List<Perfil>,
+        val categorias: List<Categoria>,
+        val filtroPerfilId: UUID?,
+        val transacciones: List<Transaccion>,
+    )
+
+    private data class EstadoControlInicio(
+        val mostrarNuevoMovimiento: Boolean,
+        val cargando: Boolean,
+        val mensajeError: String?,
+    )
+
+    val inicioState: StateFlow<InicioUiState> = combine(
+        combine(
+            periodoSeleccionado,
+            perfilesState,
+            categoriasState,
+            perfilFiltroEfectivoFlow,
+            transaccionesDelMesFlow,
+        ) { periodo, perfiles, categorias, filtroPerfilId, transacciones ->
+            DatosBaseInicio(
+                periodo = periodo,
+                perfiles = perfiles,
+                categorias = categorias,
+                filtroPerfilId = filtroPerfilId,
+                transacciones = transacciones,
+            )
+        },
+        combine(
+            mostrarNuevoMovimiento,
+            cargando,
+            mensajeError,
+        ) { mostrarSheet, estaCargando, error ->
+            EstadoControlInicio(
+                mostrarNuevoMovimiento = mostrarSheet,
+                cargando = estaCargando,
+                mensajeError = error,
+            )
+        },
+    ) { datos, control ->
+        val categoriasPorId = datos.categorias.associateBy { it.id }
+        val perfilActivo = datos.perfiles.firstOrNull { it.id == datos.filtroPerfilId }
+        val moneda = perfilActivo?.moneda ?: datos.perfiles.firstOrNull()?.moneda ?: MONEDA_RESPALDO
+
+        val saldoDisponibleCentavos = datos.transacciones.sumOf { transaccion ->
+            when (transaccion.tipo) {
+                TipoMovimiento.INGRESO -> transaccion.montoCentavos
+                TipoMovimiento.EGRESO -> -transaccion.montoCentavos
+                TipoMovimiento.TRANSFERENCIA -> 0L
+            }
+        }
+
+        val distribucion = calcularDistribucion(
+            transacciones = datos.transacciones,
+            categoriasPorId = categoriasPorId,
+        )
+
+        val items = datos.transacciones.map { transaccion ->
+            val categoria = categoriasPorId[transaccion.categoriaId]
+            TransaccionItemUi(
+                id = transaccion.id,
+                descripcion = transaccion.descripcion,
+                montoCentavos = transaccion.montoCentavos,
+                tipo = transaccion.tipo,
+                colorHex = categoria?.colorHex ?: COLOR_RESPALDO_HEX,
+            )
+        }
+
+        InicioUiState(
+            mes = datos.periodo.monthValue,
+            anio = datos.periodo.year,
+            saldoDisponibleCentavos = saldoDisponibleCentavos,
+            moneda = moneda,
+            filtros = datos.perfiles.map { FiltroPerfilUi(id = it.id, nombre = it.nombre) },
+            filtroPerfilId = datos.filtroPerfilId,
+            distribucion = distribucion,
+            transacciones = items,
+            mostrarNuevoMovimiento = control.mostrarNuevoMovimiento,
+            cargando = control.cargando,
+            mensajeError = control.mensajeError,
+            esMesActual = datos.periodo == periodoActual,
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = InicioUiState(
+            mes = periodoActual.monthValue,
+            anio = periodoActual.year,
+            cargando = true,
+            esMesActual = true,
+        ),
+    )
+
+    val registrosState: StateFlow<RegistrosUiState> = combine(
+        transaccionRepository.observarTodas(),
+        perfilesState,
+        categoriasState,
+        perfilFiltroEfectivoFlow,
+        anioRegistrosSeleccionado,
+    ) { todas, perfiles, categorias, filtroPerfilId, anioSeleccionado ->
+        val filtradas = if (filtroPerfilId == null) {
+            todas
+        } else {
+            todas.filter { it.perfilId == filtroPerfilId }
+        }
+
+        val porAnio = filtradas.groupBy { it.fecha.atZone(zonaHoraria).year }
+        val listaAnios = (porAnio.keys + hoy.year)
+            .distinct()
+            .sortedDescending()
+            .map { anio ->
+                val delAnio = porAnio[anio].orEmpty()
+                val mesesDistintos = delAnio
+                    .map { it.fecha.atZone(zonaHoraria).monthValue }
+                    .distinct()
+                    .size
+                val totalGastos = delAnio
+                    .filter { it.tipo == TipoMovimiento.EGRESO }
+                    .sumOf { it.montoCentavos }
+                ResumenAnioUi(
+                    anio = anio,
+                    cantidadMesesConMovimientos = mesesDistintos,
+                    totalGastosCentavos = totalGastos,
+                    esAnioActual = anio == hoy.year,
+                )
+            }
+
+        val categoriasPorId = categorias.associateBy { it.id }
+        val delAnioSeleccionado = anioSeleccionado?.let { porAnio[it].orEmpty() }.orEmpty()
+        val egresosAnio = delAnioSeleccionado.filter { it.tipo == TipoMovimiento.EGRESO }
+        val totalGastosAnio = egresosAnio.sumOf { it.montoCentavos }
+        val distribucionAnio = egresosAnio
+            .groupBy { it.categoriaId }
+            .map { (categoriaId, grupo) ->
+                val categoria = categoriasPorId[categoriaId]
+                DistribucionUi(
+                    etiqueta = categoria?.nombre ?: "Otros",
+                    montoCentavos = grupo.sumOf { it.montoCentavos },
+                    colorHex = categoria?.colorHex ?: COLOR_RESPALDO_HEX,
+                )
+            }
+            .sortedByDescending { it.montoCentavos }
+
+        val mesesDelAnio = if (anioSeleccionado == null) {
+            emptyList()
+        } else {
+            delAnioSeleccionado
+                .groupBy { it.fecha.atZone(zonaHoraria).monthValue }
+                .entries
+                .sortedByDescending { it.key }
+                .map { (mes, grupo) ->
+                    ResumenMesUi(
+                        mes = mes,
+                        anio = anioSeleccionado,
+                        totalGastosCentavos = grupo
+                            .filter { it.tipo == TipoMovimiento.EGRESO }
+                            .sumOf { it.montoCentavos },
+                        cantidadMovimientos = grupo.size,
+                    )
+                }
+        }
+
+        RegistrosUiState(
+            anios = listaAnios,
+            anioSeleccionado = anioSeleccionado,
+            totalGastosAnioCentavos = totalGastosAnio,
+            distribucionAnio = distribucionAnio,
+            filtros = perfiles.map { FiltroPerfilUi(id = it.id, nombre = it.nombre) },
+            filtroPerfilId = filtroPerfilId,
+            mesesDelAnio = mesesDelAnio,
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = RegistrosUiState(
+            anios = listOf(
+                ResumenAnioUi(
+                    anio = hoy.year,
+                    cantidadMesesConMovimientos = 0,
+                    totalGastosCentavos = 0L,
+                    esAnioActual = true,
+                ),
+            ),
+        ),
+    )
+
+    init {
+        viewModelScope.launch {
+            runCatching {
+                catalogoRepository.asegurarDatosIniciales()
+            }.onFailure { error ->
+                mensajeError.value = error.message ?: "No se pudieron cargar los datos iniciales"
+            }
+            cargando.value = false
+        }
+    }
+
+    fun seleccionarFiltroPerfil(perfilId: UUID?) {
+        sesionLocalRepository.actualizarPerfilActivo(perfilId)
+    }
+
+    fun abrirAnioRegistros(anio: Int) {
+        anioRegistrosSeleccionado.value = anio
+    }
+
+    fun cerrarAnioRegistros() {
+        anioRegistrosSeleccionado.value = null
+    }
+
+    fun abrirMesEnInicio(mes: Int, anio: Int) {
+        periodoSeleccionado.value = YearMonth.of(anio, mes)
+    }
+
+    fun volverAMesActual() {
+        periodoSeleccionado.value = periodoActual
+    }
+
+    fun exportarAExcel() {
+        val exportador = exportadorExcel ?: run {
+            _eventoExportacion.value = EventoExportacionUi(
+                mensaje = "El exportador de Excel no está configurado",
+            )
+            return
+        }
+
+        viewModelScope.launch {
+            val resultado = withContext(ioDispatcher) { exportador.exportar() }
+            resultado.onSuccess { estado ->
+                _eventoExportacion.value = when (estado) {
+                    ResultadoExportacion.SinMovimientos -> EventoExportacionUi(
+                        mensaje = "No hay movimientos para exportar",
+                    )
+
+                    is ResultadoExportacion.Exportado -> {
+                        val etiquetaHojas = if (estado.cantidadAnios == 1) "hoja" else "hojas"
+                        EventoExportacionUi(
+                            mensaje = "Excel guardado en ${estado.rutaVisible} (${estado.cantidadAnios} $etiquetaHojas)",
+                            uriArchivo = estado.uri,
+                        )
+                    }
+                }
+            }.onFailure { error ->
+                _eventoExportacion.value = EventoExportacionUi(
+                    mensaje = error.message ?: "No se pudo exportar el archivo Excel",
+                )
+            }
+        }
+    }
+
+    fun consumirEventoExportacion() {
+        _eventoExportacion.value = null
+    }
+
+    fun abrirDetalleTransaccion(transaccionId: UUID) {
+        transaccionDetalleId.value = transaccionId
+    }
+
+    fun cerrarDetalleTransaccion() {
+        transaccionDetalleId.value = null
+    }
+
+    fun abrirEditarMovimiento() {
+        val transaccion = transaccionDetalleActual.value ?: return
+        transaccionEnEdicion = transaccion
+        val categoriasUi = obtenerCategoriasUi(transaccion.tipo)
+        val categoriaSeleccionadaId = categoriasUi
+            .firstOrNull { it.id == transaccion.categoriaId }
+            ?.id
+            ?: categoriasUi.firstOrNull()?.id
+
+        _nuevoMovimientoState.value = NuevoMovimientoUiState(
+            montoTexto = formatearCentavosParaEntrada(transaccion.montoCentavos),
+            tipo = transaccion.tipo,
+            categorias = categoriasUi,
+            categoriaSeleccionadaId = categoriaSeleccionadaId,
+            descripcion = transaccion.descripcion,
+            transaccionEditandoId = transaccion.id,
+        )
+        mostrarNuevoMovimiento.value = true
+    }
+
+    fun abrirNuevoMovimiento() {
+        transaccionEnEdicion = null
+        val tipoInicial = TipoMovimiento.EGRESO
+        val categoriasUi = obtenerCategoriasUi(tipoInicial)
+        _nuevoMovimientoState.value = NuevoMovimientoUiState(
+            tipo = tipoInicial,
+            categorias = categoriasUi,
+            categoriaSeleccionadaId = categoriasUi.firstOrNull()?.id,
+        )
+        mostrarNuevoMovimiento.value = true
+    }
+
+    fun cerrarNuevoMovimiento() {
+        mostrarNuevoMovimiento.value = false
+        transaccionEnEdicion = null
+    }
+
+    fun cambiarMonto(monto: String) {
+        _nuevoMovimientoState.update { actual ->
+            actual.copy(montoTexto = monto, mensajeAviso = null)
+        }
+    }
+
+    fun cambiarTipo(tipo: TipoMovimiento) {
+        val categoriasUi = obtenerCategoriasUi(tipo)
+        _nuevoMovimientoState.update { actual ->
+            actual.copy(
+                tipo = tipo,
+                categorias = categoriasUi,
+                categoriaSeleccionadaId = categoriasUi.firstOrNull()?.id,
+                mensajeAviso = null,
+            )
+        }
+    }
+
+    fun seleccionarCategoria(categoriaId: UUID) {
+        _nuevoMovimientoState.update { actual ->
+            actual.copy(categoriaSeleccionadaId = categoriaId, mensajeAviso = null)
+        }
+    }
+
+    fun cambiarDescripcion(descripcion: String) {
+        _nuevoMovimientoState.update { actual ->
+            actual.copy(descripcion = descripcion, mensajeAviso = null)
+        }
+    }
+
+    fun mostrarAviso(mensaje: String) {
+        _nuevoMovimientoState.update { actual ->
+            actual.copy(mensajeAviso = mensaje)
+        }
+    }
+
+    fun guardarNuevoMovimiento() {
+        val formulario = _nuevoMovimientoState.value
+        val montoCentavos = formulario.montoCentavos ?: return
+        val categoriaId = formulario.categoriaSeleccionadaId ?: return
+        val descripcion = formulario.descripcion.trim()
+        if (descripcion.isEmpty()) return
+
+        val edicion = transaccionEnEdicion?.takeIf { it.id == formulario.transaccionEditandoId }
+        val transaccion = if (edicion != null) {
+            edicion.copy(
+                descripcion = descripcion,
+                montoCentavos = montoCentavos,
+                tipo = formulario.tipo,
+                categoriaId = categoriaId,
+            )
+        } else {
+            val perfiles = perfilesState.value
+            val perfilActivoId = sesionLocalRepository.estadoSesion.value.perfilActivoId
+            val perfil = perfiles.firstOrNull { it.id == perfilActivoId }
+                ?: perfiles.firstOrNull()
+                ?: run {
+                    _nuevoMovimientoState.update {
+                        it.copy(mensajeAviso = "No hay un perfil disponible para guardar el movimiento")
+                    }
+                    return
+                }
+
+            val metodoPago: MetodoPago = metodosPagoState.value.firstOrNull() ?: run {
+                _nuevoMovimientoState.update {
+                    it.copy(mensajeAviso = "No hay un método de pago disponible para guardar el movimiento")
+                }
+                return
+            }
+
+            Transaccion(
+                descripcion = descripcion,
+                montoCentavos = montoCentavos,
+                tipo = formulario.tipo,
+                moneda = perfil.moneda,
+                categoriaId = categoriaId,
+                perfilId = perfil.id,
+                metodoPagoId = metodoPago.id,
+            )
+        }
+
+        viewModelScope.launch {
+            runCatching {
+                transaccionRepository.guardar(transaccion)
+            }.onSuccess {
+                mostrarNuevoMovimiento.value = false
+                transaccionEnEdicion = null
+                mensajeError.value = null
+            }.onFailure { error ->
+                _nuevoMovimientoState.update {
+                    it.copy(mensajeAviso = error.message ?: "No se pudo guardar el movimiento")
+                }
+            }
+        }
+    }
+
+    fun eliminarTransaccion(id: UUID) {
+        viewModelScope.launch {
+            runCatching {
+                transaccionRepository.eliminar(id)
+            }.onSuccess {
+                if (transaccionDetalleId.value == id) {
+                    transaccionDetalleId.value = null
+                }
+                mensajeError.value = null
+            }.onFailure { error ->
+                mensajeError.value = error.message ?: "No se pudo eliminar el movimiento"
+            }
+        }
+    }
+
+    private fun obtenerCategoriasUi(tipo: TipoMovimiento): List<EtiquetaCategoriaUi> {
+        return categoriasState.value
+            .filter { it.tipoPermitido == tipo }
+            .map { categoria ->
+                EtiquetaCategoriaUi(
+                    id = categoria.id,
+                    nombre = categoria.nombre,
+                    colorHex = categoria.colorHex,
+                )
+            }
+    }
+
+    private fun calcularDistribucion(
+        transacciones: List<Transaccion>,
+        categoriasPorId: Map<UUID, Categoria>,
+    ): List<DistribucionUi> {
+        val egresos = transacciones.filter { it.tipo == TipoMovimiento.EGRESO }
+        val base = if (egresos.isNotEmpty()) {
+            egresos
+        } else {
+            transacciones.filter { it.tipo == TipoMovimiento.INGRESO }
+        }
+        if (base.isEmpty()) return emptyList()
+
+        return base
+            .groupBy { it.categoriaId }
+            .map { (categoriaId, grupo) ->
+                val categoria = categoriasPorId[categoriaId]
+                DistribucionUi(
+                    etiqueta = categoria?.nombre ?: "Otros",
+                    montoCentavos = grupo.sumOf { it.montoCentavos },
+                    colorHex = categoria?.colorHex ?: COLOR_RESPALDO_HEX,
+                )
+            }
+            .sortedByDescending { it.montoCentavos }
+    }
+
+    companion object {
+        private const val MONEDA_RESPALDO = "COP"
+        private const val COLOR_RESPALDO_HEX = "#4FB3BF"
+
+        fun factory(container: AppContainer): ViewModelProvider.Factory =
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    require(modelClass.isAssignableFrom(InicioViewModel::class.java)) {
+                        "ViewModel desconocido: ${modelClass.name}"
+                    }
+                    return InicioViewModel(
+                        transaccionRepository = container.transaccionRepository,
+                        catalogoRepository = container.catalogoRepository,
+                        sesionLocalRepository = container.sesionLocalRepository,
+                        exportadorExcel = container.exportadorExcel,
+                    ) as T
+                }
+            }
+    }
+}

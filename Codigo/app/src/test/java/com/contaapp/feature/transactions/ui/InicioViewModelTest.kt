@@ -1,0 +1,570 @@
+package com.contaapp.feature.transactions.ui
+
+import com.contaapp.core.data.local.DatosInicialesDb
+import com.contaapp.core.domain.model.Categoria
+import com.contaapp.core.domain.model.MetodoPago
+import com.contaapp.core.domain.model.Perfil
+import com.contaapp.core.domain.model.TipoMovimiento
+import com.contaapp.core.domain.model.Transaccion
+import com.contaapp.core.domain.repository.CatalogoRepository
+import com.contaapp.core.domain.repository.EstadoSesionLocal
+import com.contaapp.core.domain.repository.ExportadorExcel
+import com.contaapp.core.domain.repository.ResultadoExportacion
+import com.contaapp.core.domain.repository.SesionLocalRepository
+import com.contaapp.core.domain.repository.TransaccionRepository
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class InicioViewModelTest {
+
+    private val testDispatcher = UnconfinedTestDispatcher()
+
+    private class FakeCatalogoRepository : CatalogoRepository {
+        val perfiles = MutableStateFlow<List<Perfil>>(emptyList())
+        val categorias = MutableStateFlow<List<Categoria>>(emptyList())
+        val metodosPago = MutableStateFlow<List<MetodoPago>>(emptyList())
+        var llamadasSeed = 0
+
+        override fun observarPerfiles(): Flow<List<Perfil>> = perfiles
+        override fun observarCategorias(): Flow<List<Categoria>> = categorias
+        override fun observarMetodosPago(): Flow<List<MetodoPago>> = metodosPago
+
+        override suspend fun asegurarDatosIniciales() {
+            llamadasSeed++
+            if (perfiles.value.isEmpty()) perfiles.value = DatosInicialesDb.perfiles
+            if (categorias.value.isEmpty()) categorias.value = DatosInicialesDb.categorias
+            if (metodosPago.value.isEmpty()) metodosPago.value = DatosInicialesDb.metodosPago
+        }
+    }
+
+    private class FakeTransaccionRepository : TransaccionRepository {
+        val transacciones = MutableStateFlow<List<Transaccion>>(emptyList())
+
+        override fun observarDelMes(
+            mes: Int,
+            anio: Int,
+            perfilId: UUID?,
+        ): Flow<List<Transaccion>> = transacciones.map { lista ->
+            lista.filter { tx ->
+                val fechaLocal = tx.fecha.atZone(ZoneOffset.UTC)
+                fechaLocal.year == anio &&
+                    fechaLocal.monthValue == mes &&
+                    (perfilId == null || tx.perfilId == perfilId)
+            }
+        }
+
+        override fun observarTodas(): Flow<List<Transaccion>> = transacciones
+
+        override fun observarPorId(id: UUID): Flow<Transaccion?> =
+            transacciones.map { lista -> lista.firstOrNull { it.id == id } }
+
+        override suspend fun guardar(transaccion: Transaccion) {
+            transacciones.value = listOf(transaccion) + transacciones.value.filterNot { it.id == transaccion.id }
+        }
+
+        override suspend fun eliminar(id: UUID) {
+            transacciones.value = transacciones.value.filterNot { it.id == id }
+        }
+    }
+
+    private class FakeSesionLocalRepository(
+        inicial: EstadoSesionLocal = EstadoSesionLocal(),
+    ) : SesionLocalRepository {
+        private val _estado = MutableStateFlow(inicial)
+        override val estadoSesion: StateFlow<EstadoSesionLocal> = _estado.asStateFlow()
+
+        override fun actualizarPerfilActivo(perfilId: UUID?) {
+            _estado.value = _estado.value.copy(perfilActivoId = perfilId)
+        }
+
+        override fun vincularCuentaGoogle(correo: String?) {
+            _estado.value = _estado.value.copy(cuentaGoogleVinculada = correo)
+        }
+
+        override fun registrarSincronizacion(timestampMs: Long) {
+            _estado.value = _estado.value.copy(ultimaSincronizacionMs = timestampMs)
+        }
+    }
+
+    @Before
+    fun setup() {
+        Dispatchers.setMain(testDispatcher)
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun `al iniciar siembra datos iniciales y expone perfiles como filtros`() = runTest {
+        val catalogo = FakeCatalogoRepository()
+        val transacciones = FakeTransaccionRepository()
+        val sesion = FakeSesionLocalRepository()
+
+        val viewModel = InicioViewModel(
+            transaccionRepository = transacciones,
+            catalogoRepository = catalogo,
+            sesionLocalRepository = sesion,
+            fechaActual = { LocalDate.of(2026, 12, 22) },
+        )
+
+        val state = viewModel.inicioState.value
+        assertEquals(1, catalogo.llamadasSeed)
+        assertFalse(state.cargando)
+        assertEquals(12, state.mes)
+        assertEquals(2026, state.anio)
+        assertEquals(DatosInicialesDb.perfiles.map { it.nombre }, state.filtros.map { it.nombre })
+        assertNull(state.filtroPerfilId)
+    }
+
+    @Test
+    fun `restaura perfilActivoId persistido y lo actualiza al seleccionar filtro`() = runTest {
+        val catalogo = FakeCatalogoRepository()
+        val transacciones = FakeTransaccionRepository()
+        val sesion = FakeSesionLocalRepository(
+            EstadoSesionLocal(perfilActivoId = DatosInicialesDb.PERFIL_EMPRESA_ID),
+        )
+
+        val viewModel = InicioViewModel(
+            transaccionRepository = transacciones,
+            catalogoRepository = catalogo,
+            sesionLocalRepository = sesion,
+            fechaActual = { LocalDate.of(2026, 12, 22) },
+        )
+
+        assertEquals(DatosInicialesDb.PERFIL_EMPRESA_ID, viewModel.inicioState.value.filtroPerfilId)
+
+        viewModel.seleccionarFiltroPerfil(DatosInicialesDb.PERFIL_PERSONAL_ID)
+        assertEquals(DatosInicialesDb.PERFIL_PERSONAL_ID, sesion.estadoSesion.value.perfilActivoId)
+        assertEquals(DatosInicialesDb.PERFIL_PERSONAL_ID, viewModel.inicioState.value.filtroPerfilId)
+
+        viewModel.seleccionarFiltroPerfil(null)
+        assertNull(sesion.estadoSesion.value.perfilActivoId)
+        assertNull(viewModel.inicioState.value.filtroPerfilId)
+    }
+
+    @Test
+    fun `cambiar entre gasto e ingreso actualiza categorias segun tipoPermitido`() = runTest {
+        val catalogo = FakeCatalogoRepository()
+        val transacciones = FakeTransaccionRepository()
+        val sesion = FakeSesionLocalRepository()
+
+        val viewModel = InicioViewModel(
+            transaccionRepository = transacciones,
+            catalogoRepository = catalogo,
+            sesionLocalRepository = sesion,
+            fechaActual = { LocalDate.of(2026, 12, 22) },
+        )
+
+        viewModel.abrirNuevoMovimiento()
+        val egresoNombres = viewModel.nuevoMovimientoState.value.categorias.map { it.nombre }.toSet()
+        assertEquals(
+            DatosInicialesDb.categorias.filter { it.tipoPermitido == TipoMovimiento.EGRESO }.map { it.nombre }.toSet(),
+            egresoNombres,
+        )
+
+        viewModel.cambiarTipo(TipoMovimiento.INGRESO)
+        val ingresoNombres = viewModel.nuevoMovimientoState.value.categorias.map { it.nombre }.toSet()
+        assertEquals(
+            DatosInicialesDb.categorias.filter { it.tipoPermitido == TipoMovimiento.INGRESO }.map { it.nombre }.toSet(),
+            ingresoNombres,
+        )
+        assertTrue(viewModel.nuevoMovimientoState.value.categoriaSeleccionadaId != null)
+    }
+
+    @Test
+    fun `guardarNuevoMovimiento persiste transaccion y calcula saldo y distribucion sin mezclar tipos`() = runTest {
+        val catalogo = FakeCatalogoRepository()
+        val transacciones = FakeTransaccionRepository()
+        val sesion = FakeSesionLocalRepository()
+
+        val viewModel = InicioViewModel(
+            transaccionRepository = transacciones,
+            catalogoRepository = catalogo,
+            sesionLocalRepository = sesion,
+            fechaActual = { LocalDate.of(2026, 12, 22) },
+        )
+
+        // Registrar ingreso de 100.000
+        viewModel.abrirNuevoMovimiento()
+        viewModel.cambiarTipo(TipoMovimiento.INGRESO)
+        viewModel.cambiarMonto("100.000")
+        viewModel.cambiarDescripcion("Sueldo")
+        viewModel.guardarNuevoMovimiento()
+
+        // Registrar egreso de 30.000
+        viewModel.abrirNuevoMovimiento()
+        viewModel.cambiarTipo(TipoMovimiento.EGRESO)
+        viewModel.cambiarMonto("30.000")
+        viewModel.cambiarDescripcion("Mercado")
+        viewModel.seleccionarCategoria(DatosInicialesDb.CATEGORIA_EGRESO_CASA_ID)
+        viewModel.guardarNuevoMovimiento()
+
+        val state = viewModel.inicioState.value
+        assertEquals(2, transacciones.transacciones.value.size)
+        assertEquals(2, state.transacciones.size)
+        assertEquals(7_000_000L, state.saldoDisponibleCentavos)
+        assertFalse(state.mostrarNuevoMovimiento)
+
+        // La distribución prioriza únicamente los egresos cuando existen, sin mezclar ingresos
+        assertEquals(1, state.distribucion.size)
+        assertEquals("Casa", state.distribucion.single().etiqueta)
+        assertEquals(3_000_000L, state.distribucion.single().montoCentavos)
+    }
+
+    @Test
+    fun `abrirDetalleTransaccion resuelve metadatos y cerrarDetalleTransaccion limpia estado`() = runTest {
+        val catalogo = FakeCatalogoRepository()
+        val transacciones = FakeTransaccionRepository()
+        val sesion = FakeSesionLocalRepository()
+        val fecha = Instant.parse("2026-12-02T14:30:00Z")
+        val existente = Transaccion(
+            descripcion = "Arriendo diciembre",
+            montoCentavos = 120_000_000L,
+            tipo = TipoMovimiento.EGRESO,
+            fecha = fecha,
+            moneda = "COP",
+            categoriaId = DatosInicialesDb.CATEGORIA_EGRESO_CASA_ID,
+            perfilId = DatosInicialesDb.PERFIL_PERSONAL_ID,
+            metodoPagoId = DatosInicialesDb.METODO_TRANSFERENCIA_ID,
+        )
+        transacciones.guardar(existente)
+
+        val viewModel = InicioViewModel(
+            transaccionRepository = transacciones,
+            catalogoRepository = catalogo,
+            sesionLocalRepository = sesion,
+            fechaActual = { LocalDate.of(2026, 12, 22) },
+            zonaHoraria = ZoneOffset.UTC,
+        )
+
+        viewModel.abrirDetalleTransaccion(existente.id)
+        val detalle = viewModel.detalleState.value
+        assertEquals(existente.id, detalle?.id)
+        assertEquals("Arriendo diciembre", detalle?.descripcion)
+        assertEquals("Casa", detalle?.categoriaNombre)
+        assertEquals("Personal", detalle?.perfilNombre)
+        assertEquals("Transferencia", detalle?.metodoPagoNombre)
+        assertEquals("2 Dic 2026 · 14:30", detalle?.fechaFormateada)
+
+        viewModel.cerrarDetalleTransaccion()
+        assertNull(viewModel.detalleState.value)
+    }
+
+    @Test
+    fun `abrirEditarMovimiento y guardarNuevoMovimiento actualiza transaccion preservando metadatos`() = runTest {
+        val catalogo = FakeCatalogoRepository()
+        val transacciones = FakeTransaccionRepository()
+        val sesion = FakeSesionLocalRepository()
+        val fechaOriginal = Instant.parse("2026-12-05T09:15:00Z")
+        val existente = Transaccion(
+            descripcion = "Mercado",
+            montoCentavos = 5_000_000L,
+            tipo = TipoMovimiento.EGRESO,
+            fecha = fechaOriginal,
+            moneda = "COP",
+            categoriaId = DatosInicialesDb.CATEGORIA_EGRESO_CASA_ID,
+            perfilId = DatosInicialesDb.PERFIL_EMPRESA_ID,
+            metodoPagoId = DatosInicialesDb.METODO_TARJETA_ID,
+        )
+        transacciones.guardar(existente)
+
+        val viewModel = InicioViewModel(
+            transaccionRepository = transacciones,
+            catalogoRepository = catalogo,
+            sesionLocalRepository = sesion,
+            fechaActual = { LocalDate.of(2026, 12, 22) },
+            zonaHoraria = ZoneOffset.UTC,
+        )
+
+        viewModel.abrirDetalleTransaccion(existente.id)
+        viewModel.abrirEditarMovimiento()
+
+        assertTrue(viewModel.nuevoMovimientoState.value.esEdicion)
+        assertEquals("50.000", viewModel.nuevoMovimientoState.value.montoTexto)
+
+        viewModel.cambiarMonto("75.000")
+        viewModel.cambiarDescripcion("Mercado ampliado")
+        viewModel.seleccionarCategoria(DatosInicialesDb.CATEGORIA_EGRESO_PERSONAL_ID)
+        viewModel.guardarNuevoMovimiento()
+
+        val actualizada = transacciones.transacciones.value.single()
+        assertEquals(existente.id, actualizada.id)
+        assertEquals(fechaOriginal, actualizada.fecha)
+        assertEquals(DatosInicialesDb.PERFIL_EMPRESA_ID, actualizada.perfilId)
+        assertEquals(DatosInicialesDb.METODO_TARJETA_ID, actualizada.metodoPagoId)
+        assertEquals("Mercado ampliado", actualizada.descripcion)
+        assertEquals(7_500_000L, actualizada.montoCentavos)
+        assertEquals(DatosInicialesDb.CATEGORIA_EGRESO_PERSONAL_ID, actualizada.categoriaId)
+
+        assertEquals("Mercado ampliado", viewModel.detalleState.value?.descripcion)
+        assertEquals(-7_500_000L, viewModel.inicioState.value.saldoDisponibleCentavos)
+        assertFalse(viewModel.inicioState.value.mostrarNuevoMovimiento)
+    }
+
+    @Test
+    fun `eliminarTransaccion desde detalle borra registro y limpia detalleState`() = runTest {
+        val catalogo = FakeCatalogoRepository()
+        val transacciones = FakeTransaccionRepository()
+        val sesion = FakeSesionLocalRepository()
+        val existente = Transaccion(
+            descripcion = "Suscripción",
+            montoCentavos = 2_000_000L,
+            tipo = TipoMovimiento.EGRESO,
+            fecha = Instant.parse("2026-12-08T11:00:00Z"),
+            moneda = "COP",
+            categoriaId = DatosInicialesDb.CATEGORIA_EGRESO_PERSONAL_ID,
+            perfilId = DatosInicialesDb.PERFIL_PERSONAL_ID,
+            metodoPagoId = DatosInicialesDb.METODO_TARJETA_ID,
+        )
+        transacciones.guardar(existente)
+
+        val viewModel = InicioViewModel(
+            transaccionRepository = transacciones,
+            catalogoRepository = catalogo,
+            sesionLocalRepository = sesion,
+            fechaActual = { LocalDate.of(2026, 12, 22) },
+            zonaHoraria = ZoneOffset.UTC,
+        )
+
+        viewModel.abrirDetalleTransaccion(existente.id)
+        assertEquals(existente.id, viewModel.detalleState.value?.id)
+
+        viewModel.eliminarTransaccion(existente.id)
+
+        assertTrue(transacciones.transacciones.value.isEmpty())
+        assertNull(viewModel.detalleState.value)
+        assertTrue(viewModel.inicioState.value.transacciones.isEmpty())
+        assertEquals(0L, viewModel.inicioState.value.saldoDisponibleCentavos)
+    }
+
+    @Test
+    fun `registrosState agrupa por anio incluyendo el actual y solo suma egresos como gastos`() = runTest {
+        val catalogo = FakeCatalogoRepository()
+        val transacciones = FakeTransaccionRepository()
+        val sesion = FakeSesionLocalRepository()
+
+        transacciones.guardar(
+            Transaccion(
+                descripcion = "Sueldo 2025",
+                montoCentavos = 50_000_000L,
+                tipo = TipoMovimiento.INGRESO,
+                fecha = Instant.parse("2025-11-10T10:00:00Z"),
+                moneda = "COP",
+                categoriaId = DatosInicialesDb.CATEGORIA_INGRESO_SUELDO_ID,
+                perfilId = DatosInicialesDb.PERFIL_PERSONAL_ID,
+                metodoPagoId = DatosInicialesDb.METODO_TRANSFERENCIA_ID,
+            ),
+        )
+        transacciones.guardar(
+            Transaccion(
+                descripcion = "Mercado 2025",
+                montoCentavos = 8_000_000L,
+                tipo = TipoMovimiento.EGRESO,
+                fecha = Instant.parse("2025-11-15T10:00:00Z"),
+                moneda = "COP",
+                categoriaId = DatosInicialesDb.CATEGORIA_EGRESO_CASA_ID,
+                perfilId = DatosInicialesDb.PERFIL_PERSONAL_ID,
+                metodoPagoId = DatosInicialesDb.METODO_EFECTIVO_ID,
+            ),
+        )
+        transacciones.guardar(
+            Transaccion(
+                descripcion = "Laptop 2025",
+                montoCentavos = 12_000_000L,
+                tipo = TipoMovimiento.EGRESO,
+                fecha = Instant.parse("2025-06-05T10:00:00Z"),
+                moneda = "COP",
+                categoriaId = DatosInicialesDb.CATEGORIA_EGRESO_EMPRESA_ID,
+                perfilId = DatosInicialesDb.PERFIL_EMPRESA_ID,
+                metodoPagoId = DatosInicialesDb.METODO_TARJETA_ID,
+            ),
+        )
+
+        val viewModel = InicioViewModel(
+            transaccionRepository = transacciones,
+            catalogoRepository = catalogo,
+            sesionLocalRepository = sesion,
+            fechaActual = { LocalDate.of(2026, 12, 22) },
+            zonaHoraria = ZoneOffset.UTC,
+        )
+
+        val registros = viewModel.registrosState.value
+        assertEquals(listOf(2026, 2025), registros.anios.map { it.anio })
+
+        val anio2026 = registros.anios.first { it.anio == 2026 }
+        assertTrue(anio2026.esAnioActual)
+        assertEquals(0L, anio2026.totalGastosCentavos)
+
+        val anio2025 = registros.anios.first { it.anio == 2025 }
+        assertFalse(anio2025.esAnioActual)
+        assertEquals(2, anio2025.cantidadMesesConMovimientos)
+        assertEquals(20_000_000L, anio2025.totalGastosCentavos)
+    }
+
+    @Test
+    fun `abrirAnioRegistros calcula meses y distribucion y reacciona al filtro de perfil`() = runTest {
+        val catalogo = FakeCatalogoRepository()
+        val transacciones = FakeTransaccionRepository()
+        val sesion = FakeSesionLocalRepository()
+
+        transacciones.guardar(
+            Transaccion(
+                descripcion = "Arriendo 2025",
+                montoCentavos = 10_000_000L,
+                tipo = TipoMovimiento.EGRESO,
+                fecha = Instant.parse("2025-12-01T10:00:00Z"),
+                moneda = "COP",
+                categoriaId = DatosInicialesDb.CATEGORIA_EGRESO_CASA_ID,
+                perfilId = DatosInicialesDb.PERFIL_PERSONAL_ID,
+                metodoPagoId = DatosInicialesDb.METODO_TRANSFERENCIA_ID,
+            ),
+        )
+        transacciones.guardar(
+            Transaccion(
+                descripcion = "Servidor 2025",
+                montoCentavos = 4_000_000L,
+                tipo = TipoMovimiento.EGRESO,
+                fecha = Instant.parse("2025-10-12T10:00:00Z"),
+                moneda = "COP",
+                categoriaId = DatosInicialesDb.CATEGORIA_EGRESO_EMPRESA_ID,
+                perfilId = DatosInicialesDb.PERFIL_EMPRESA_ID,
+                metodoPagoId = DatosInicialesDb.METODO_TARJETA_ID,
+            ),
+        )
+
+        val viewModel = InicioViewModel(
+            transaccionRepository = transacciones,
+            catalogoRepository = catalogo,
+            sesionLocalRepository = sesion,
+            fechaActual = { LocalDate.of(2026, 12, 22) },
+            zonaHoraria = ZoneOffset.UTC,
+        )
+
+        viewModel.abrirAnioRegistros(2025)
+        val sinFiltro = viewModel.registrosState.value
+        assertEquals(2025, sinFiltro.anioSeleccionado)
+        assertEquals(14_000_000L, sinFiltro.totalGastosAnioCentavos)
+        assertEquals(listOf(12, 10), sinFiltro.mesesDelAnio.map { it.mes })
+        assertEquals(listOf("Casa", "Empresa"), sinFiltro.distribucionAnio.map { it.etiqueta })
+
+        viewModel.seleccionarFiltroPerfil(DatosInicialesDb.PERFIL_EMPRESA_ID)
+        val soloEmpresa = viewModel.registrosState.value
+        assertEquals(4_000_000L, soloEmpresa.totalGastosAnioCentavos)
+        assertEquals(listOf(10), soloEmpresa.mesesDelAnio.map { it.mes })
+        assertEquals(listOf("Empresa"), soloEmpresa.distribucionAnio.map { it.etiqueta })
+
+        viewModel.cerrarAnioRegistros()
+        assertNull(viewModel.registrosState.value.anioSeleccionado)
+    }
+
+    @Test
+    fun `abrirMesEnInicio navega a un mes historico y volverAMesActual restaura el mes actual`() = runTest {
+        val catalogo = FakeCatalogoRepository()
+        val transacciones = FakeTransaccionRepository()
+        val sesion = FakeSesionLocalRepository()
+
+        transacciones.guardar(
+            Transaccion(
+                descripcion = "Gasto historico",
+                montoCentavos = 3_500_000L,
+                tipo = TipoMovimiento.EGRESO,
+                fecha = Instant.parse("2025-10-15T10:00:00Z"),
+                moneda = "COP",
+                categoriaId = DatosInicialesDb.CATEGORIA_EGRESO_PERSONAL_ID,
+                perfilId = DatosInicialesDb.PERFIL_PERSONAL_ID,
+                metodoPagoId = DatosInicialesDb.METODO_EFECTIVO_ID,
+            ),
+        )
+
+        val viewModel = InicioViewModel(
+            transaccionRepository = transacciones,
+            catalogoRepository = catalogo,
+            sesionLocalRepository = sesion,
+            fechaActual = { LocalDate.of(2026, 12, 22) },
+            zonaHoraria = ZoneOffset.UTC,
+        )
+
+        assertTrue(viewModel.inicioState.value.esMesActual)
+        assertTrue(viewModel.inicioState.value.transacciones.isEmpty())
+
+        viewModel.abrirMesEnInicio(mes = 10, anio = 2025)
+        val historico = viewModel.inicioState.value
+        assertEquals(10, historico.mes)
+        assertEquals(2025, historico.anio)
+        assertFalse(historico.esMesActual)
+        assertEquals(listOf("Gasto historico"), historico.transacciones.map { it.descripcion })
+        assertEquals(-3_500_000L, historico.saldoDisponibleCentavos)
+
+        viewModel.volverAMesActual()
+        val actual = viewModel.inicioState.value
+        assertEquals(12, actual.mes)
+        assertEquals(2026, actual.anio)
+        assertTrue(actual.esMesActual)
+        assertTrue(actual.transacciones.isEmpty())
+    }
+
+    @Test
+    fun `exportarAExcel emite evento con ruta y uri al exportar y limpia al consumir`() = runTest {
+        val exportadorFake = object : ExportadorExcel {
+            var proximoResultado: ResultadoExportacion = ResultadoExportacion.Exportado(
+                nombreArchivo = "ContaApp_Finanzas.xlsx",
+                rutaVisible = "Documents/ContaApp/ContaApp_Finanzas.xlsx",
+                uri = "content://test/archivo.xlsx",
+                cantidadAnios = 2,
+                cantidadMovimientos = 5,
+            )
+
+            override suspend fun exportar(): Result<ResultadoExportacion> =
+                Result.success(proximoResultado)
+        }
+
+        val viewModel = InicioViewModel(
+            transaccionRepository = FakeTransaccionRepository(),
+            catalogoRepository = FakeCatalogoRepository(),
+            sesionLocalRepository = FakeSesionLocalRepository(),
+            fechaActual = { LocalDate.of(2026, 12, 22) },
+            zonaHoraria = ZoneOffset.UTC,
+            exportadorExcel = exportadorFake,
+            ioDispatcher = testDispatcher,
+        )
+
+        viewModel.exportarAExcel()
+        val evento = viewModel.eventoExportacion.value
+        assertEquals(
+            "Excel guardado en Documents/ContaApp/ContaApp_Finanzas.xlsx (2 hojas)",
+            evento?.mensaje,
+        )
+        assertEquals("content://test/archivo.xlsx", evento?.uriArchivo)
+
+        viewModel.consumirEventoExportacion()
+        assertNull(viewModel.eventoExportacion.value)
+
+        exportadorFake.proximoResultado = ResultadoExportacion.SinMovimientos
+        viewModel.exportarAExcel()
+        assertEquals("No hay movimientos para exportar", viewModel.eventoExportacion.value?.mensaje)
+        assertNull(viewModel.eventoExportacion.value?.uriArchivo)
+    }
+}

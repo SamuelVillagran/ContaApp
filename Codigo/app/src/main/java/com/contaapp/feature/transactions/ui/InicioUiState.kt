@@ -67,6 +67,7 @@ data class InicioUiState(
     val mostrarNuevoMovimiento: Boolean = false,
     val cargando: Boolean = false,
     val mensajeError: String? = null,
+    val esMesActual: Boolean = true,
 ) {
     init {
         require(mes in 1..12) {

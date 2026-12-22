@@ -28,7 +28,11 @@ data class NuevoMovimientoUiState(
     val descripcion: String = "",
     val tieneComprobanteAdjunto: Boolean = false,
     val mensajeAviso: String? = null,
+    val transaccionEditandoId: UUID? = null,
 ) {
+    val esEdicion: Boolean
+        get() = transaccionEditandoId != null
+
     val montoCentavos: Long?
         get() = parsearMontoACentavos(montoTexto)
 

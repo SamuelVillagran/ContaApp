@@ -111,6 +111,7 @@ fun InicioScreen(
             EncabezadoMes(
                 mes = state.mes,
                 anio = state.anio,
+                esMesActual = state.esMesActual,
             )
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -175,6 +176,7 @@ private fun BarraSuperiorInicio(
 private fun EncabezadoMes(
     mes: Int,
     anio: Int,
+    esMesActual: Boolean,
 ) {
     Column(
         modifier = Modifier.padding(horizontal = 20.dp),
@@ -187,7 +189,7 @@ private fun EncabezadoMes(
         )
         Spacer(modifier = Modifier.height(2.dp))
         Text(
-            text = "$anio · Mes actual",
+            text = if (esMesActual) "$anio · Mes actual" else "$anio · Histórico",
             color = TextoSecundario,
             fontSize = 13.sp,
         )

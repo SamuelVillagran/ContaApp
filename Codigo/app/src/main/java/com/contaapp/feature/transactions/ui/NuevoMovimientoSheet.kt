@@ -130,7 +130,7 @@ fun NuevoMovimientoContenido(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Nuevo movimiento",
+                text = if (state.esEdicion) "Editar movimiento" else "Nuevo movimiento",
                 color = TextoPrimario,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -208,7 +208,7 @@ fun NuevoMovimientoContenido(
                 .height(50.dp),
         ) {
             Text(
-                text = "Guardar",
+                text = if (state.esEdicion) "Guardar cambios" else "Guardar",
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
             )

@@ -56,6 +56,24 @@ fun formatearMontoCentavos(
     }
 }
 
+fun formatearCentavosParaEntrada(montoCentavos: Long): String {
+    val absValor = abs(montoCentavos)
+    val entero = absValor / 100L
+    val decimales = absValor % 100L
+
+    val simbolos = DecimalFormatSymbols(Locale.forLanguageTag("es-CO")).apply {
+        groupingSeparator = '.'
+        decimalSeparator = ','
+    }
+    val enteroFormateado = DecimalFormat("#,##0", simbolos).format(entero)
+
+    return if (decimales == 0L) {
+        enteroFormateado
+    } else {
+        "$enteroFormateado,${decimales.toString().padStart(2, '0')}"
+    }
+}
+
 fun parsearMontoACentavos(texto: String): Long? {
     val limpio = texto
         .trim()

@@ -66,4 +66,15 @@ class FormatoMonedaTest {
             assertNull(parsearMontoACentavos(entradaInvalida))
         }
     }
+
+    @Test
+    fun `formatearCentavosParaEntrada genera texto editable compatible con parsearMontoACentavos`() {
+        assertEquals("50.000", formatearCentavosParaEntrada(5_000_000L))
+        assertEquals("50.000,50", formatearCentavosParaEntrada(5_000_050L))
+        assertEquals("100,05", formatearCentavosParaEntrada(10_005L))
+
+        listOf(5_000_000L, 5_000_050L, 10_005L, 100_000_000L).forEach { centavos ->
+            assertEquals(centavos, parsearMontoACentavos(formatearCentavosParaEntrada(centavos)))
+        }
+    }
 }
