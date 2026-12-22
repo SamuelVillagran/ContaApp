@@ -1,6 +1,7 @@
 package com.contaapp.feature.transactions.ui
 
 import com.contaapp.core.domain.model.TipoMovimiento
+import java.time.LocalDate
 import java.util.UUID
 
 private val HEX_COLOR_REGEX = Regex("^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$")
@@ -20,6 +21,11 @@ data class EtiquetaCategoriaUi(
     }
 }
 
+data class OpcionCatalogoUi(
+    val id: UUID,
+    val nombre: String,
+)
+
 data class NuevoMovimientoUiState(
     val montoTexto: String = "",
     val tipo: TipoMovimiento = TipoMovimiento.EGRESO,
@@ -31,6 +37,14 @@ data class NuevoMovimientoUiState(
     val transaccionEditandoId: UUID? = null,
     val mostrarDialogoNuevaCategoria: Boolean = false,
     val errorNuevaCategoria: String? = null,
+    val fechaSeleccionada: LocalDate? = null,
+    val perfiles: List<OpcionCatalogoUi> = emptyList(),
+    val perfilSeleccionadoId: UUID? = null,
+    val metodosPago: List<OpcionCatalogoUi> = emptyList(),
+    val metodoPagoSeleccionadoId: UUID? = null,
+    val mostrarGestionCategorias: Boolean = false,
+    val categoriaEnEdicion: EtiquetaCategoriaUi? = null,
+    val errorGestionCategorias: String? = null,
 ) {
     val esEdicion: Boolean
         get() = transaccionEditandoId != null

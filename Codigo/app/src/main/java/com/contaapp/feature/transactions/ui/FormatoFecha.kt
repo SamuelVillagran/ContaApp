@@ -1,6 +1,7 @@
 package com.contaapp.feature.transactions.ui
 
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 
 private val MESES_ABREVIADOS = listOf(
@@ -27,4 +28,13 @@ fun formatearFechaHoraDetalle(
     val hora = local.hour.toString().padStart(2, '0')
     val minuto = local.minute.toString().padStart(2, '0')
     return "${local.dayOfMonth} $mesAbreviado ${local.year} · $hora:$minuto"
+}
+
+fun formatearFechaCorta(
+    fecha: LocalDate,
+    hoy: LocalDate = LocalDate.now(),
+): String = when (fecha) {
+    hoy -> "Hoy"
+    hoy.minusDays(1) -> "Ayer"
+    else -> "${fecha.dayOfMonth} ${MESES_ABREVIADOS[fecha.monthValue - 1]} ${fecha.year}"
 }

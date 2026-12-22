@@ -38,10 +38,18 @@ class ExportadorFinanzasExcelTest {
 
     private class FakeCatalogoRepository : CatalogoRepository {
         override fun observarPerfiles(): Flow<List<Perfil>> = flowOf(DatosInicialesDb.perfiles)
+        override fun observarTodosPerfiles(): Flow<List<Perfil>> = flowOf(DatosInicialesDb.perfiles)
         override fun observarCategorias(): Flow<List<Categoria>> = flowOf(DatosInicialesDb.categorias)
+        override fun observarTodasCategorias(): Flow<List<Categoria>> = flowOf(DatosInicialesDb.categorias)
         override fun observarMetodosPago(): Flow<List<MetodoPago>> = flowOf(DatosInicialesDb.metodosPago)
+        override fun observarTodosMetodosPago(): Flow<List<MetodoPago>> = flowOf(DatosInicialesDb.metodosPago)
         override suspend fun asegurarDatosIniciales() = Unit
+        override suspend fun guardarPerfil(perfil: Perfil) = Unit
+        override suspend fun eliminarPerfil(id: UUID) = Unit
         override suspend fun guardarCategoria(categoria: Categoria) = Unit
+        override suspend fun eliminarCategoria(id: UUID) = Unit
+        override suspend fun guardarMetodoPago(metodoPago: MetodoPago) = Unit
+        override suspend fun eliminarMetodoPago(id: UUID) = Unit
     }
 
     private class FakeAlmacenamiento : AlmacenamientoExportacion {

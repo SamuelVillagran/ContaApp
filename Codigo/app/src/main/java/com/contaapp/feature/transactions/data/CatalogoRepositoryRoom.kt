@@ -11,6 +11,7 @@ import com.contaapp.core.domain.model.Categoria
 import com.contaapp.core.domain.model.MetodoPago
 import com.contaapp.core.domain.model.Perfil
 import com.contaapp.core.domain.repository.CatalogoRepository
+import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -24,11 +25,20 @@ class CatalogoRepositoryRoom(
     override fun observarPerfiles(): Flow<List<Perfil>> =
         perfilDao.observarActivos().map { lista -> lista.map { it.aDominio() } }
 
+    override fun observarTodosPerfiles(): Flow<List<Perfil>> =
+        perfilDao.observarTodos().map { lista -> lista.map { it.aDominio() } }
+
     override fun observarCategorias(): Flow<List<Categoria>> =
         categoriaDao.observarActivas().map { lista -> lista.map { it.aDominio() } }
 
+    override fun observarTodasCategorias(): Flow<List<Categoria>> =
+        categoriaDao.observarTodas().map { lista -> lista.map { it.aDominio() } }
+
     override fun observarMetodosPago(): Flow<List<MetodoPago>> =
         metodoPagoDao.observarActivos().map { lista -> lista.map { it.aDominio() } }
+
+    override fun observarTodosMetodosPago(): Flow<List<MetodoPago>> =
+        metodoPagoDao.observarTodos().map { lista -> lista.map { it.aDominio() } }
 
     override suspend fun asegurarDatosIniciales() {
         val ahora = reloj()
@@ -64,6 +74,26 @@ class CatalogoRepositoryRoom(
         }
     }
 
+    override suspend fun guardarPerfil(perfil: Perfil) {
+        perfilDao.guardar(
+            perfil.aEntidad(
+                actualizadoEn = reloj(),
+                eliminadoEn = null,
+                estadoSync = EstadoSincronizacion.PENDIENTE_SUBIDA,
+            ),
+        )
+    }
+
+    override suspend fun eliminarPerfil(id: UUID) {
+        val ahora = reloj()
+        perfilDao.marcarEliminado(
+            id = id,
+            eliminadoEn = ahora,
+            actualizadoEn = ahora,
+            estadoSync = EstadoSincronizacion.PENDIENTE_ELIMINACION,
+        )
+    }
+
     override suspend fun guardarCategoria(categoria: Categoria) {
         categoriaDao.guardar(
             categoria.aEntidad(
@@ -71,6 +101,36 @@ class CatalogoRepositoryRoom(
                 eliminadoEn = null,
                 estadoSync = EstadoSincronizacion.PENDIENTE_SUBIDA,
             ),
+        )
+    }
+
+    override suspend fun eliminarCategoria(id: UUID) {
+        val ahora = reloj()
+        categoriaDao.marcarEliminada(
+            id = id,
+            eliminadoEn = ahora,
+            actualizadoEn = ahora,
+            estadoSync = EstadoSincronizacion.PENDIENTE_ELIMINACION,
+        )
+    }
+
+    override suspend fun guardarMetodoPago(metodoPago: MetodoPago) {
+        metodoPagoDao.guardar(
+            metodoPago.aEntidad(
+                actualizadoEn = reloj(),
+                eliminadoEn = null,
+                estadoSync = EstadoSincronizacion.PENDIENTE_SUBIDA,
+            ),
+        )
+    }
+
+    override suspend fun eliminarMetodoPago(id: UUID) {
+        val ahora = reloj()
+        metodoPagoDao.marcarEliminado(
+            id = id,
+            eliminadoEn = ahora,
+            actualizadoEn = ahora,
+            estadoSync = EstadoSincronizacion.PENDIENTE_ELIMINACION,
         )
     }
 }

@@ -26,9 +26,9 @@ class ExportadorFinanzasExcel(
                 return@runCatching ResultadoExportacion.SinMovimientos
             }
 
-            val categoriasPorId = catalogoRepository.observarCategorias().first().associateBy { it.id }
-            val perfilesPorId = catalogoRepository.observarPerfiles().first().associateBy { it.id }
-            val metodosPorId = catalogoRepository.observarMetodosPago().first().associateBy { it.id }
+            val categoriasPorId = catalogoRepository.observarTodasCategorias().first().associateBy { it.id }
+            val perfilesPorId = catalogoRepository.observarTodosPerfiles().first().associateBy { it.id }
+            val metodosPorId = catalogoRepository.observarTodosMetodosPago().first().associateBy { it.id }
 
             val registros = transacciones.map { tx ->
                 RegistroExportacion(

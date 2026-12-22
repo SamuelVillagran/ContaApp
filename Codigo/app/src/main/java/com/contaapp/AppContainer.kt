@@ -8,8 +8,10 @@ import com.contaapp.core.data.storage.AlmacenamientoExportacion
 import com.contaapp.core.data.storage.AlmacenamientoExportacionAndroid
 import com.contaapp.core.domain.repository.CatalogoRepository
 import com.contaapp.core.domain.repository.ExportadorExcel
+import com.contaapp.core.domain.repository.PresupuestoRepository
 import com.contaapp.core.domain.repository.SesionLocalRepository
 import com.contaapp.core.domain.repository.TransaccionRepository
+import com.contaapp.feature.budgets.data.PresupuestoRepositoryRoom
 import com.contaapp.feature.transactions.data.CatalogoRepositoryRoom
 import com.contaapp.feature.transactions.data.TransaccionRepositoryRoom
 
@@ -31,6 +33,12 @@ class AppContainer(context: Context) {
     val transaccionRepository: TransaccionRepository by lazy {
         TransaccionRepositoryRoom(
             transaccionDao = database.transaccionDao(),
+        )
+    }
+
+    val presupuestoRepository: PresupuestoRepository by lazy {
+        PresupuestoRepositoryRoom(
+            presupuestoDao = database.presupuestoDao(),
         )
     }
 

@@ -2,9 +2,11 @@ package com.contaapp.feature.transactions.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,29 +15,40 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -56,6 +69,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -72,6 +86,9 @@ import com.contaapp.core.ui.theme.SuperficieVariante
 import com.contaapp.core.ui.theme.TextoPrimario
 import com.contaapp.core.ui.theme.TextoSecundario
 import com.contaapp.core.ui.theme.parsearColorHex
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 import java.util.UUID
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -90,6 +107,14 @@ fun NuevoMovimientoSheet(
     onAbrirNuevaCategoria: () -> Unit = {},
     onCerrarNuevaCategoria: () -> Unit = {},
     onCrearCategoria: (nombre: String, colorHex: String) -> Unit = { _, _ -> },
+    onCambiarFecha: (LocalDate) -> Unit = {},
+    onSeleccionarPerfil: (UUID) -> Unit = {},
+    onSeleccionarMetodoPago: (UUID) -> Unit = {},
+    onAbrirGestionCategorias: () -> Unit = {},
+    onCerrarGestionCategorias: () -> Unit = {},
+    onIniciarEditarCategoria: (EtiquetaCategoriaUi) -> Unit = {},
+    onGuardarCategoriaEditada: (id: UUID, nombre: String, colorHex: String) -> Unit = { _, _, _ -> },
+    onEliminarCategoria: (UUID) -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -114,10 +139,19 @@ fun NuevoMovimientoSheet(
             onAbrirNuevaCategoria = onAbrirNuevaCategoria,
             onCerrarNuevaCategoria = onCerrarNuevaCategoria,
             onCrearCategoria = onCrearCategoria,
+            onCambiarFecha = onCambiarFecha,
+            onSeleccionarPerfil = onSeleccionarPerfil,
+            onSeleccionarMetodoPago = onSeleccionarMetodoPago,
+            onAbrirGestionCategorias = onAbrirGestionCategorias,
+            onCerrarGestionCategorias = onCerrarGestionCategorias,
+            onIniciarEditarCategoria = onIniciarEditarCategoria,
+            onGuardarCategoriaEditada = onGuardarCategoriaEditada,
+            onEliminarCategoria = onEliminarCategoria,
         )
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NuevoMovimientoContenido(
     state: NuevoMovimientoUiState,
@@ -133,13 +167,38 @@ fun NuevoMovimientoContenido(
     onAbrirNuevaCategoria: () -> Unit = {},
     onCerrarNuevaCategoria: () -> Unit = {},
     onCrearCategoria: (nombre: String, colorHex: String) -> Unit = { _, _ -> },
+    onCambiarFecha: (LocalDate) -> Unit = {},
+    onSeleccionarPerfil: (UUID) -> Unit = {},
+    onSeleccionarMetodoPago: (UUID) -> Unit = {},
+    onAbrirGestionCategorias: () -> Unit = {},
+    onCerrarGestionCategorias: () -> Unit = {},
+    onIniciarEditarCategoria: (EtiquetaCategoriaUi) -> Unit = {},
+    onGuardarCategoriaEditada: (id: UUID, nombre: String, colorHex: String) -> Unit = { _, _, _ -> },
+    onEliminarCategoria: (UUID) -> Unit = {},
 ) {
+    var mostrarSelectorFecha by remember { mutableStateOf(false) }
+    var mostrarSelectorPerfil by remember { mutableStateOf(false) }
+    var mostrarSelectorMetodo by remember { mutableStateOf(false) }
+    var categoriaPorEliminar by remember { mutableStateOf<EtiquetaCategoriaUi?>(null) }
+
+    val fechaActualMostrada = state.fechaSeleccionada ?: LocalDate.now()
+    val nombrePerfilActual = state.perfiles
+        .firstOrNull { it.id == state.perfilSeleccionadoId }
+        ?.nombre
+        ?: state.perfiles.firstOrNull()?.nombre
+    val nombreMetodoActual = state.metodosPago
+        .firstOrNull { it.id == state.metodoPagoSeleccionadoId }
+        ?.nombre
+        ?: state.metodosPago.firstOrNull()?.nombre
+
     Column(
         modifier = modifier
             .fillMaxWidth()
             .background(SuperficieOscura)
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 16.dp)
-            .navigationBarsPadding(),
+            .navigationBarsPadding()
+            .imePadding(),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -161,14 +220,14 @@ fun NuevoMovimientoContenido(
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         CampoMontoGrande(
             montoTexto = state.montoTexto,
             onCambiarMonto = onCambiarMonto,
         )
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(18.dp))
 
         SelectorTipoMovimiento(
             tipoSeleccionado = state.tipo,
@@ -176,6 +235,30 @@ fun NuevoMovimientoContenido(
         )
 
         Spacer(modifier = Modifier.height(14.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Categoría",
+                color = TextoSecundario,
+                fontSize = 12.sp,
+            )
+            Text(
+                text = "Gestionar",
+                color = AcentoTealClaro,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onAbrirGestionCategorias)
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
 
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -186,10 +269,50 @@ fun NuevoMovimientoContenido(
                     categoria = categoria,
                     seleccionada = seleccionada,
                     onClick = { onSeleccionarCategoria(categoria.id) },
+                    onMantenerPresionado = { onIniciarEditarCategoria(categoria) },
                 )
             }
             item(key = "nueva_categoria") {
                 ChipNuevaCategoria(onClick = onAbrirNuevaCategoria)
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            item(key = "selector_fecha") {
+                ChipMetadatoMovimiento(
+                    etiqueta = formatearFechaCorta(fechaActualMostrada),
+                    onClick = { mostrarSelectorFecha = true },
+                    icono = { color, mod -> IconoCalendario(color = color, modifier = mod) },
+                )
+            }
+            if (nombrePerfilActual != null) {
+                item(key = "selector_perfil") {
+                    ChipMetadatoMovimiento(
+                        etiqueta = nombrePerfilActual,
+                        onClick = { mostrarSelectorPerfil = true },
+                        icono = { color, mod ->
+                            Icon(
+                                imageVector = Icons.Outlined.Person,
+                                contentDescription = null,
+                                tint = color,
+                                modifier = mod,
+                            )
+                        },
+                    )
+                }
+            }
+            if (nombreMetodoActual != null) {
+                item(key = "selector_metodo") {
+                    ChipMetadatoMovimiento(
+                        etiqueta = nombreMetodoActual,
+                        onClick = { mostrarSelectorMetodo = true },
+                        icono = { color, mod -> IconoTarjeta(color = color, modifier = mod) },
+                    )
+                }
             }
         }
 
@@ -235,12 +358,127 @@ fun NuevoMovimientoContenido(
         }
     }
 
+    if (mostrarSelectorFecha) {
+        val millisInicialUtc = remember(fechaActualMostrada) {
+            fechaActualMostrada.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        }
+        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = millisInicialUtc)
+        DatePickerDialog(
+            onDismissRequest = { mostrarSelectorFecha = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        datePickerState.selectedDateMillis?.let { millis ->
+                            val fechaElegida = Instant.ofEpochMilli(millis)
+                                .atZone(ZoneOffset.UTC)
+                                .toLocalDate()
+                            onCambiarFecha(fechaElegida)
+                        }
+                        mostrarSelectorFecha = false
+                    },
+                ) {
+                    Text(text = "Listo", color = AcentoTealClaro, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { mostrarSelectorFecha = false }) {
+                    Text(text = "Cancelar", color = TextoSecundario)
+                }
+            },
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
+
+    if (mostrarSelectorPerfil) {
+        DialogoSeleccionOpcion(
+            titulo = "Seleccionar perfil",
+            opciones = state.perfiles,
+            seleccionadoId = state.perfilSeleccionadoId,
+            onSeleccionar = { id ->
+                onSeleccionarPerfil(id)
+                mostrarSelectorPerfil = false
+            },
+            onCerrar = { mostrarSelectorPerfil = false },
+        )
+    }
+
+    if (mostrarSelectorMetodo) {
+        DialogoSeleccionOpcion(
+            titulo = "Método de pago",
+            opciones = state.metodosPago,
+            seleccionadoId = state.metodoPagoSeleccionadoId,
+            onSeleccionar = { id ->
+                onSeleccionarMetodoPago(id)
+                mostrarSelectorMetodo = false
+            },
+            onCerrar = { mostrarSelectorMetodo = false },
+        )
+    }
+
+    if (state.mostrarGestionCategorias) {
+        DialogoGestionCategorias(
+            tipo = state.tipo,
+            categorias = state.categorias,
+            mensajeError = state.errorGestionCategorias,
+            onNueva = {
+                onCerrarGestionCategorias()
+                onAbrirNuevaCategoria()
+            },
+            onEditar = onIniciarEditarCategoria,
+            onSolicitarEliminar = { categoria -> categoriaPorEliminar = categoria },
+            onCerrar = onCerrarGestionCategorias,
+        )
+    }
+
     if (state.mostrarDialogoNuevaCategoria) {
         DialogoNuevaCategoria(
             tipo = state.tipo,
+            categoriaEnEdicion = state.categoriaEnEdicion,
             mensajeError = state.errorNuevaCategoria,
             onCerrar = onCerrarNuevaCategoria,
-            onConfirmar = onCrearCategoria,
+            onConfirmar = { nombre, colorHex ->
+                val editando = state.categoriaEnEdicion
+                if (editando != null) {
+                    onGuardarCategoriaEditada(editando.id, nombre, colorHex)
+                } else {
+                    onCrearCategoria(nombre, colorHex)
+                }
+            },
+            onSolicitarEliminar = state.categoriaEnEdicion?.let { editando ->
+                { categoriaPorEliminar = editando }
+            },
+        )
+    }
+
+    val confirmacionEliminar = categoriaPorEliminar
+    if (confirmacionEliminar != null) {
+        AlertDialog(
+            onDismissRequest = { categoriaPorEliminar = null },
+            containerColor = SuperficieOscura,
+            titleContentColor = TextoPrimario,
+            textContentColor = TextoSecundario,
+            title = { Text("Eliminar categoría", fontWeight = FontWeight.SemiBold) },
+            text = {
+                Text(
+                    "¿Seguro que deseas eliminar \"${confirmacionEliminar.nombre}\"? Los movimientos anteriores conservarán su etiqueta histórica.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        categoriaPorEliminar = null
+                        onEliminarCategoria(confirmacionEliminar.id)
+                    },
+                ) {
+                    Text("Eliminar", color = ColorEgreso, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { categoriaPorEliminar = null }) {
+                    Text("Cancelar", color = TextoSecundario)
+                }
+            },
         )
     }
 }
@@ -255,6 +493,194 @@ private val COLORES_CATEGORIA_DISPONIBLES = listOf(
     "#FB923C",
     "#4FB3BF",
 )
+
+@Composable
+private fun ChipMetadatoMovimiento(
+    etiqueta: String,
+    onClick: () -> Unit,
+    icono: @Composable (Color, Modifier) -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = SuperficieTarjetaItem,
+        border = BorderStroke(1.dp, BordeSutil),
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            icono(TextoSecundario, Modifier.size(15.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = etiqueta,
+                color = TextoPrimario,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DialogoSeleccionOpcion(
+    titulo: String,
+    opciones: List<OpcionCatalogoUi>,
+    seleccionadoId: UUID?,
+    onSeleccionar: (UUID) -> Unit,
+    onCerrar: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onCerrar,
+        containerColor = SuperficieOscura,
+        titleContentColor = TextoPrimario,
+        title = {
+            Text(text = titulo, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 260.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                opciones.forEach { opcion ->
+                    val seleccionado = opcion.id == seleccionadoId
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (seleccionado) AcentoTeal else SuperficieTarjetaItem,
+                        border = BorderStroke(1.dp, if (seleccionado) AcentoTealBorde else BordeSutil),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSeleccionar(opcion.id) },
+                    ) {
+                        Text(
+                            text = opcion.nombre,
+                            color = if (seleccionado) TextoPrimario else TextoSecundario,
+                            fontSize = 14.sp,
+                            fontWeight = if (seleccionado) FontWeight.Medium else FontWeight.Normal,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onCerrar) {
+                Text("Cerrar", color = TextoSecundario)
+            }
+        },
+    )
+}
+
+@Composable
+private fun DialogoGestionCategorias(
+    tipo: TipoMovimiento,
+    categorias: List<EtiquetaCategoriaUi>,
+    mensajeError: String?,
+    onNueva: () -> Unit,
+    onEditar: (EtiquetaCategoriaUi) -> Unit,
+    onSolicitarEliminar: (EtiquetaCategoriaUi) -> Unit,
+    onCerrar: () -> Unit,
+) {
+    val titulo = if (tipo == TipoMovimiento.INGRESO) {
+        "Categorías de ingreso"
+    } else {
+        "Categorías de gasto"
+    }
+
+    AlertDialog(
+        onDismissRequest = onCerrar,
+        containerColor = SuperficieOscura,
+        titleContentColor = TextoPrimario,
+        title = {
+            Text(text = titulo, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (mensajeError != null) {
+                    Text(
+                        text = mensajeError,
+                        color = ColorEgreso,
+                        fontSize = 12.sp,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 280.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    categorias.forEachIndexed { indice, categoria ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(parsearColorHex(categoria.colorHex)),
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = categoria.nombre,
+                                color = TextoPrimario,
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            IconButton(
+                                onClick = { onEditar(categoria) },
+                                modifier = Modifier.size(34.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Edit,
+                                    contentDescription = "Editar categoría",
+                                    tint = TextoSecundario,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = { onSolicitarEliminar(categoria) },
+                                modifier = Modifier.size(34.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Delete,
+                                    contentDescription = "Eliminar categoría",
+                                    tint = ColorEgreso,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                        if (indice < categorias.lastIndex) {
+                            HorizontalDivider(color = BordeSutil, thickness = 1.dp)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onNueva) {
+                Text("Nueva", color = AcentoTealClaro, fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onCerrar) {
+                Text("Cerrar", color = TextoSecundario)
+            }
+        },
+    )
+}
 
 @Composable
 private fun ChipNuevaCategoria(
@@ -292,17 +718,24 @@ private fun ChipNuevaCategoria(
 @Composable
 private fun DialogoNuevaCategoria(
     tipo: TipoMovimiento,
+    categoriaEnEdicion: EtiquetaCategoriaUi?,
     mensajeError: String?,
     onCerrar: () -> Unit,
     onConfirmar: (nombre: String, colorHex: String) -> Unit,
+    onSolicitarEliminar: (() -> Unit)? = null,
 ) {
-    var nombre by remember { mutableStateOf("") }
-    var colorSeleccionado by remember { mutableStateOf(COLORES_CATEGORIA_DISPONIBLES.first()) }
-    val titulo = if (tipo == TipoMovimiento.INGRESO) {
-        "Nueva categoría de ingreso"
-    } else {
-        "Nueva categoría de gasto"
+    var nombre by remember(categoriaEnEdicion?.id) {
+        mutableStateOf(categoriaEnEdicion?.nombre.orEmpty())
     }
+    var colorSeleccionado by remember(categoriaEnEdicion?.id) {
+        mutableStateOf(categoriaEnEdicion?.colorHex ?: COLORES_CATEGORIA_DISPONIBLES.first())
+    }
+    val titulo = when {
+        categoriaEnEdicion != null -> "Editar categoría"
+        tipo == TipoMovimiento.INGRESO -> "Nueva categoría de ingreso"
+        else -> "Nueva categoría de gasto"
+    }
+    val textoConfirmar = if (categoriaEnEdicion != null) "Guardar" else "Agregar"
 
     AlertDialog(
         onDismissRequest = onCerrar,
@@ -376,7 +809,7 @@ private fun DialogoNuevaCategoria(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             filaColores.forEach { hex ->
-                                val seleccionado = colorSeleccionado == hex
+                                val seleccionado = colorSeleccionado.equals(hex, ignoreCase = true)
                                 Box(
                                     modifier = Modifier
                                         .size(28.dp)
@@ -395,6 +828,20 @@ private fun DialogoNuevaCategoria(
                         }
                     }
                 }
+
+                if (onSolicitarEliminar != null) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    TextButton(
+                        onClick = onSolicitarEliminar,
+                        modifier = Modifier.align(Alignment.Start),
+                    ) {
+                        Text(
+                            text = "Eliminar categoría",
+                            color = ColorEgreso,
+                            fontSize = 13.sp,
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
@@ -403,7 +850,7 @@ private fun DialogoNuevaCategoria(
                 enabled = nombre.trim().isNotEmpty(),
             ) {
                 Text(
-                    text = "Agregar",
+                    text = textoConfirmar,
                     color = if (nombre.trim().isNotEmpty()) AcentoTealClaro else TextoSecundario,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -533,11 +980,13 @@ private fun BotonTipoSegmento(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChipCategoriaMovimiento(
     categoria: EtiquetaCategoriaUi,
     seleccionada: Boolean,
     onClick: () -> Unit,
+    onMantenerPresionado: () -> Unit,
 ) {
     val colorCategoria = parsearColorHex(categoria.colorHex)
 
@@ -547,7 +996,10 @@ private fun ChipCategoriaMovimiento(
         border = BorderStroke(1.dp, if (seleccionada) AcentoTealBorde else BordeSutil),
         modifier = Modifier
             .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick),
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onMantenerPresionado,
+            ),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -629,6 +1081,70 @@ private fun CampoDescripcionConAcciones(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun IconoCalendario(
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round)
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.14f, h * 0.22f),
+            size = Size(w * 0.72f, h * 0.64f),
+            cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+            style = stroke,
+        )
+        drawLine(
+            color = color,
+            start = Offset(w * 0.14f, h * 0.42f),
+            end = Offset(w * 0.86f, h * 0.42f),
+            strokeWidth = stroke.width,
+        )
+        drawLine(
+            color = color,
+            start = Offset(w * 0.34f, h * 0.12f),
+            end = Offset(w * 0.34f, h * 0.30f),
+            strokeWidth = stroke.width,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = color,
+            start = Offset(w * 0.66f, h * 0.12f),
+            end = Offset(w * 0.66f, h * 0.30f),
+            strokeWidth = stroke.width,
+            cap = StrokeCap.Round,
+        )
+    }
+}
+
+@Composable
+private fun IconoTarjeta(
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round)
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.10f, h * 0.22f),
+            size = Size(w * 0.80f, h * 0.56f),
+            cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+            style = stroke,
+        )
+        drawLine(
+            color = color,
+            start = Offset(w * 0.10f, h * 0.42f),
+            end = Offset(w * 0.90f, h * 0.42f),
+            strokeWidth = stroke.width,
+        )
     }
 }
 
@@ -715,6 +1231,8 @@ private fun NuevoMovimientoContenidoPreview() {
     val personalId = UUID.randomUUID()
     val empresaId = UUID.randomUUID()
     val ahorroId = UUID.randomUUID()
+    val perfilId = UUID.randomUUID()
+    val metodoId = UUID.randomUUID()
 
     ContaAppTheme {
         NuevoMovimientoContenido(
@@ -728,6 +1246,11 @@ private fun NuevoMovimientoContenidoPreview() {
                     EtiquetaCategoriaUi(ahorroId, "Ahorro", "#34D399"),
                 ),
                 categoriaSeleccionadaId = casaId,
+                fechaSeleccionada = LocalDate.of(2026, 12, 22),
+                perfiles = listOf(OpcionCatalogoUi(perfilId, "Personal")),
+                perfilSeleccionadoId = perfilId,
+                metodosPago = listOf(OpcionCatalogoUi(metodoId, "Efectivo")),
+                metodoPagoSeleccionadoId = metodoId,
             ),
             onCerrar = {},
             onCambiarMonto = {},

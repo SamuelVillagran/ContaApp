@@ -14,7 +14,9 @@ import com.contaapp.core.domain.repository.ExportadorExcel
 import com.contaapp.core.domain.repository.ResultadoExportacion
 import com.contaapp.core.domain.repository.SesionLocalRepository
 import com.contaapp.core.domain.repository.TransaccionRepository
+import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.YearMonth
 import java.time.ZoneId
 import java.util.UUID
@@ -59,10 +61,19 @@ class InicioViewModel(
     private val perfilesState = catalogoRepository.observarPerfiles()
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    private val todosPerfilesState = catalogoRepository.observarTodosPerfiles()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     private val categoriasState = catalogoRepository.observarCategorias()
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    private val todasCategoriasState = catalogoRepository.observarTodasCategorias()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     private val metodosPagoState = catalogoRepository.observarMetodosPago()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val todosMetodosPagoState = catalogoRepository.observarTodosMetodosPago()
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val mostrarNuevoMovimiento = MutableStateFlow(false)
@@ -85,9 +96,9 @@ class InicioViewModel(
 
     val detalleState: StateFlow<DetalleTransaccionUiState?> = combine(
         transaccionDetalleActual,
-        categoriasState,
-        perfilesState,
-        metodosPagoState,
+        todasCategoriasState,
+        todosPerfilesState,
+        todosMetodosPagoState,
     ) { transaccion, categorias, perfiles, metodosPago ->
         transaccion?.let { tx ->
             val categoria = categorias.firstOrNull { it.id == tx.categoriaId }
@@ -150,7 +161,7 @@ class InicioViewModel(
         combine(
             periodoSeleccionado,
             perfilesState,
-            categoriasState,
+            todasCategoriasState,
             perfilFiltroEfectivoFlow,
             transaccionesDelMesFlow,
         ) { periodo, perfiles, categorias, filtroPerfilId, transacciones ->
@@ -230,7 +241,7 @@ class InicioViewModel(
     val registrosState: StateFlow<RegistrosUiState> = combine(
         transaccionRepository.observarTodas(),
         perfilesState,
-        categoriasState,
+        todasCategoriasState,
         perfilFiltroEfectivoFlow,
         anioRegistrosSeleccionado,
     ) { todas, perfiles, categorias, filtroPerfilId, anioSeleccionado ->
@@ -354,6 +365,27 @@ class InicioViewModel(
                 }
             }
         }
+
+        viewModelScope.launch {
+            combine(perfilesState, metodosPagoState) { perfiles, metodos -> perfiles to metodos }
+                .collect { (perfiles, metodos) ->
+                    if (!mostrarNuevoMovimiento.value) return@collect
+                    _nuevoMovimientoState.update { actual ->
+                        val opcionesPerfiles = perfiles.map { OpcionCatalogoUi(it.id, it.nombre) }
+                        val opcionesMetodos = metodos.map { OpcionCatalogoUi(it.id, it.nombre) }
+                        actual.copy(
+                            perfiles = opcionesPerfiles,
+                            perfilSeleccionadoId = actual.perfilSeleccionadoId
+                                ?.takeIf { id -> opcionesPerfiles.any { it.id == id } }
+                                ?: opcionesPerfiles.firstOrNull()?.id,
+                            metodosPago = opcionesMetodos,
+                            metodoPagoSeleccionadoId = actual.metodoPagoSeleccionadoId
+                                ?.takeIf { id -> opcionesMetodos.any { it.id == id } }
+                                ?: opcionesMetodos.firstOrNull()?.id,
+                        )
+                    }
+                }
+        }
     }
 
     fun seleccionarFiltroPerfil(perfilId: UUID?) {
@@ -428,6 +460,8 @@ class InicioViewModel(
             .firstOrNull { it.id == transaccion.categoriaId }
             ?.id
             ?: categoriasUi.firstOrNull()?.id
+        val opcionesPerfiles = perfilesState.value.map { OpcionCatalogoUi(it.id, it.nombre) }
+        val opcionesMetodos = metodosPagoState.value.map { OpcionCatalogoUi(it.id, it.nombre) }
 
         _nuevoMovimientoState.value = NuevoMovimientoUiState(
             montoTexto = formatearCentavosParaEntrada(transaccion.montoCentavos),
@@ -436,6 +470,15 @@ class InicioViewModel(
             categoriaSeleccionadaId = categoriaSeleccionadaId,
             descripcion = transaccion.descripcion,
             transaccionEditandoId = transaccion.id,
+            fechaSeleccionada = transaccion.fecha.atZone(zonaHoraria).toLocalDate(),
+            perfiles = opcionesPerfiles,
+            perfilSeleccionadoId = transaccion.perfilId
+                .takeIf { id -> opcionesPerfiles.any { it.id == id } }
+                ?: opcionesPerfiles.firstOrNull()?.id,
+            metodosPago = opcionesMetodos,
+            metodoPagoSeleccionadoId = transaccion.metodoPagoId
+                .takeIf { id -> opcionesMetodos.any { it.id == id } }
+                ?: opcionesMetodos.firstOrNull()?.id,
         )
         mostrarNuevoMovimiento.value = true
     }
@@ -444,10 +487,21 @@ class InicioViewModel(
         transaccionEnEdicion = null
         val tipoInicial = TipoMovimiento.EGRESO
         val categoriasUi = obtenerCategoriasUi(tipoInicial)
+        val opcionesPerfiles = perfilesState.value.map { OpcionCatalogoUi(it.id, it.nombre) }
+        val opcionesMetodos = metodosPagoState.value.map { OpcionCatalogoUi(it.id, it.nombre) }
+        val perfilInicialId = sesionLocalRepository.estadoSesion.value.perfilActivoId
+            ?.takeIf { id -> opcionesPerfiles.any { it.id == id } }
+            ?: opcionesPerfiles.firstOrNull()?.id
+
         _nuevoMovimientoState.value = NuevoMovimientoUiState(
             tipo = tipoInicial,
             categorias = categoriasUi,
             categoriaSeleccionadaId = categoriasUi.firstOrNull()?.id,
+            fechaSeleccionada = fechaActual(),
+            perfiles = opcionesPerfiles,
+            perfilSeleccionadoId = perfilInicialId,
+            metodosPago = opcionesMetodos,
+            metodoPagoSeleccionadoId = opcionesMetodos.firstOrNull()?.id,
         )
         mostrarNuevoMovimiento.value = true
     }
@@ -481,11 +535,60 @@ class InicioViewModel(
         }
     }
 
+    fun cambiarFechaMovimiento(fecha: LocalDate) {
+        _nuevoMovimientoState.update { actual ->
+            actual.copy(fechaSeleccionada = fecha, mensajeAviso = null)
+        }
+    }
+
+    fun seleccionarPerfilMovimiento(perfilId: UUID) {
+        _nuevoMovimientoState.update { actual ->
+            actual.copy(perfilSeleccionadoId = perfilId, mensajeAviso = null)
+        }
+    }
+
+    fun seleccionarMetodoPagoMovimiento(metodoPagoId: UUID) {
+        _nuevoMovimientoState.update { actual ->
+            actual.copy(metodoPagoSeleccionadoId = metodoPagoId, mensajeAviso = null)
+        }
+    }
+
+    fun abrirGestionCategorias() {
+        _nuevoMovimientoState.update { actual ->
+            actual.copy(
+                mostrarGestionCategorias = true,
+                errorGestionCategorias = null,
+            )
+        }
+    }
+
+    fun cerrarGestionCategorias() {
+        _nuevoMovimientoState.update { actual ->
+            actual.copy(
+                mostrarGestionCategorias = false,
+                errorGestionCategorias = null,
+            )
+        }
+    }
+
     fun abrirDialogoNuevaCategoria() {
         _nuevoMovimientoState.update { actual ->
             actual.copy(
+                categoriaEnEdicion = null,
                 mostrarDialogoNuevaCategoria = true,
                 errorNuevaCategoria = null,
+            )
+        }
+    }
+
+    fun abrirEditarCategoria(categoria: EtiquetaCategoriaUi) {
+        _nuevoMovimientoState.update { actual ->
+            actual.copy(
+                categoriaEnEdicion = categoria,
+                mostrarDialogoNuevaCategoria = true,
+                mostrarGestionCategorias = false,
+                errorNuevaCategoria = null,
+                errorGestionCategorias = null,
             )
         }
     }
@@ -493,6 +596,7 @@ class InicioViewModel(
     fun cerrarDialogoNuevaCategoria() {
         _nuevoMovimientoState.update { actual ->
             actual.copy(
+                categoriaEnEdicion = null,
                 mostrarDialogoNuevaCategoria = false,
                 errorNuevaCategoria = null,
             )
@@ -547,6 +651,7 @@ class InicioViewModel(
                     actual.copy(
                         categorias = actualizadas,
                         categoriaSeleccionadaId = nueva.id,
+                        categoriaEnEdicion = null,
                         mostrarDialogoNuevaCategoria = false,
                         errorNuevaCategoria = null,
                         mensajeAviso = null,
@@ -556,6 +661,113 @@ class InicioViewModel(
                 _nuevoMovimientoState.update {
                     it.copy(
                         errorNuevaCategoria = error.message ?: "No se pudo crear la categoría",
+                    )
+                }
+            }
+        }
+    }
+
+    fun guardarCategoriaEditada(id: UUID, nombre: String, colorHex: String) {
+        val nombreLimpio = nombre.trim()
+        if (nombreLimpio.isEmpty()) {
+            _nuevoMovimientoState.update {
+                it.copy(errorNuevaCategoria = "Ingresa un nombre para la categoría")
+            }
+            return
+        }
+
+        val tipoActual = _nuevoMovimientoState.value.tipo
+        val yaExiste = categoriasState.value.any { categoria ->
+            categoria.id != id &&
+                categoria.tipoPermitido == tipoActual &&
+                categoria.nombre.equals(nombreLimpio, ignoreCase = true)
+        }
+        if (yaExiste) {
+            _nuevoMovimientoState.update {
+                it.copy(errorNuevaCategoria = "Ya existe una categoría con ese nombre")
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            runCatching {
+                val editada = Categoria(
+                    id = id,
+                    nombre = nombreLimpio,
+                    tipoPermitido = tipoActual,
+                    colorHex = colorHex,
+                )
+                catalogoRepository.guardarCategoria(editada)
+                editada
+            }.onSuccess { editada ->
+                val actualizadas = categoriasState.value
+                    .filter { it.tipoPermitido == tipoActual && it.id != id }
+                    .plus(editada)
+                    .sortedBy { it.nombre.lowercase() }
+                    .map { EtiquetaCategoriaUi(it.id, it.nombre, it.colorHex) }
+
+                _nuevoMovimientoState.update { actual ->
+                    actual.copy(
+                        categorias = actualizadas,
+                        categoriaSeleccionadaId = editada.id,
+                        categoriaEnEdicion = null,
+                        mostrarDialogoNuevaCategoria = false,
+                        errorNuevaCategoria = null,
+                    )
+                }
+            }.onFailure { error ->
+                _nuevoMovimientoState.update {
+                    it.copy(
+                        errorNuevaCategoria = error.message ?: "No se pudo actualizar la categoría",
+                    )
+                }
+            }
+        }
+    }
+
+    fun eliminarCategoriaPersonalizada(id: UUID) {
+        val tipoActual = _nuevoMovimientoState.value.tipo
+        val activasDelTipo = categoriasState.value.filter { it.tipoPermitido == tipoActual }
+        if (activasDelTipo.size <= 1) {
+            _nuevoMovimientoState.update {
+                it.copy(
+                    errorGestionCategorias = "Debe quedar al menos una categoría disponible",
+                    errorNuevaCategoria = "Debe quedar al menos una categoría disponible",
+                )
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            runCatching {
+                catalogoRepository.eliminarCategoria(id)
+            }.onSuccess {
+                val restantes = activasDelTipo
+                    .filterNot { it.id == id }
+                    .sortedBy { it.nombre.lowercase() }
+                    .map { EtiquetaCategoriaUi(it.id, it.nombre, it.colorHex) }
+
+                _nuevoMovimientoState.update { actual ->
+                    val seleccion = if (actual.categoriaSeleccionadaId == id) {
+                        restantes.firstOrNull()?.id
+                    } else {
+                        actual.categoriaSeleccionadaId
+                    }
+                    val editabaEsta = actual.categoriaEnEdicion?.id == id
+                    actual.copy(
+                        categorias = restantes,
+                        categoriaSeleccionadaId = seleccion,
+                        categoriaEnEdicion = if (editabaEsta) null else actual.categoriaEnEdicion,
+                        mostrarDialogoNuevaCategoria = if (editabaEsta) false else actual.mostrarDialogoNuevaCategoria,
+                        errorGestionCategorias = null,
+                        errorNuevaCategoria = null,
+                    )
+                }
+            }.onFailure { error ->
+                _nuevoMovimientoState.update {
+                    it.copy(
+                        errorGestionCategorias = error.message ?: "No se pudo eliminar la categoría",
+                        errorNuevaCategoria = error.message ?: "No se pudo eliminar la categoría",
                     )
                 }
             }
@@ -581,37 +793,58 @@ class InicioViewModel(
         val descripcion = formulario.descripcion.trim()
         if (descripcion.isEmpty()) return
 
+        val perfiles = perfilesState.value
         val edicion = transaccionEnEdicion?.takeIf { it.id == formulario.transaccionEditandoId }
-        val transaccion = if (edicion != null) {
-            edicion.copy(
-                descripcion = descripcion,
-                montoCentavos = montoCentavos,
-                tipo = formulario.tipo,
-                categoriaId = categoriaId,
-            )
-        } else {
-            val perfiles = perfilesState.value
-            val perfilActivoId = sesionLocalRepository.estadoSesion.value.perfilActivoId
-            val perfil = perfiles.firstOrNull { it.id == perfilActivoId }
-                ?: perfiles.firstOrNull()
-                ?: run {
-                    _nuevoMovimientoState.update {
-                        it.copy(mensajeAviso = "No hay un perfil disponible para guardar el movimiento")
-                    }
-                    return
+        val perfil = perfiles.firstOrNull { it.id == formulario.perfilSeleccionadoId }
+            ?: perfiles.firstOrNull { it.id == sesionLocalRepository.estadoSesion.value.perfilActivoId }
+            ?: perfiles.firstOrNull()
+            ?: run {
+                _nuevoMovimientoState.update {
+                    it.copy(mensajeAviso = "No hay un perfil disponible para guardar el movimiento")
                 }
+                return
+            }
 
-            val metodoPago: MetodoPago = metodosPagoState.value.firstOrNull() ?: run {
+        val metodoPago: MetodoPago = metodosPagoState.value
+            .firstOrNull { it.id == formulario.metodoPagoSeleccionadoId }
+            ?: metodosPagoState.value.firstOrNull()
+            ?: run {
                 _nuevoMovimientoState.update {
                     it.copy(mensajeAviso = "No hay un método de pago disponible para guardar el movimiento")
                 }
                 return
             }
 
+        val transaccion = if (edicion != null) {
+            val fechaOriginalLocal = edicion.fecha.atZone(zonaHoraria)
+            val fechaElegida = formulario.fechaSeleccionada
+            val nuevaFecha = if (fechaElegida == null || fechaElegida == fechaOriginalLocal.toLocalDate()) {
+                edicion.fecha
+            } else {
+                fechaElegida.atTime(fechaOriginalLocal.toLocalTime()).atZone(zonaHoraria).toInstant()
+            }
+            edicion.copy(
+                descripcion = descripcion,
+                montoCentavos = montoCentavos,
+                tipo = formulario.tipo,
+                fecha = nuevaFecha,
+                moneda = perfil.moneda,
+                categoriaId = categoriaId,
+                perfilId = perfil.id,
+                metodoPagoId = metodoPago.id,
+            )
+        } else {
+            val fechaElegida = formulario.fechaSeleccionada
+            val fechaFinal = if (fechaElegida == null || fechaElegida == fechaActual()) {
+                Instant.now()
+            } else {
+                fechaElegida.atTime(LocalTime.NOON).atZone(zonaHoraria).toInstant()
+            }
             Transaccion(
                 descripcion = descripcion,
                 montoCentavos = montoCentavos,
                 tipo = formulario.tipo,
+                fecha = fechaFinal,
                 moneda = perfil.moneda,
                 categoriaId = categoriaId,
                 perfilId = perfil.id,

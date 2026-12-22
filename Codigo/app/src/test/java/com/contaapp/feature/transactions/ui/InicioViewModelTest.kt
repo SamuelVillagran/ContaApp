@@ -42,24 +42,65 @@ class InicioViewModelTest {
 
     private class FakeCatalogoRepository : CatalogoRepository {
         val perfiles = MutableStateFlow<List<Perfil>>(emptyList())
+        val todosPerfiles = MutableStateFlow<List<Perfil>>(emptyList())
         val categorias = MutableStateFlow<List<Categoria>>(emptyList())
+        val todasCategorias = MutableStateFlow<List<Categoria>>(emptyList())
         val metodosPago = MutableStateFlow<List<MetodoPago>>(emptyList())
+        val todosMetodosPago = MutableStateFlow<List<MetodoPago>>(emptyList())
         var llamadasSeed = 0
 
         override fun observarPerfiles(): Flow<List<Perfil>> = perfiles
+        override fun observarTodosPerfiles(): Flow<List<Perfil>> = todosPerfiles
         override fun observarCategorias(): Flow<List<Categoria>> = categorias
+        override fun observarTodasCategorias(): Flow<List<Categoria>> = todasCategorias
         override fun observarMetodosPago(): Flow<List<MetodoPago>> = metodosPago
+        override fun observarTodosMetodosPago(): Flow<List<MetodoPago>> = todosMetodosPago
 
         override suspend fun asegurarDatosIniciales() {
             llamadasSeed++
-            if (perfiles.value.isEmpty()) perfiles.value = DatosInicialesDb.perfiles
-            if (categorias.value.isEmpty()) categorias.value = DatosInicialesDb.categorias
-            if (metodosPago.value.isEmpty()) metodosPago.value = DatosInicialesDb.metodosPago
+            if (perfiles.value.isEmpty()) {
+                perfiles.value = DatosInicialesDb.perfiles
+                todosPerfiles.value = DatosInicialesDb.perfiles
+            }
+            if (categorias.value.isEmpty()) {
+                categorias.value = DatosInicialesDb.categorias
+                todasCategorias.value = DatosInicialesDb.categorias
+            }
+            if (metodosPago.value.isEmpty()) {
+                metodosPago.value = DatosInicialesDb.metodosPago
+                todosMetodosPago.value = DatosInicialesDb.metodosPago
+            }
+        }
+
+        override suspend fun guardarPerfil(perfil: Perfil) {
+            perfiles.value = (perfiles.value.filterNot { it.id == perfil.id } + perfil).sortedBy { it.nombre }
+            todosPerfiles.value = (todosPerfiles.value.filterNot { it.id == perfil.id } + perfil).sortedBy { it.nombre }
+        }
+
+        override suspend fun eliminarPerfil(id: UUID) {
+            perfiles.value = perfiles.value.filterNot { it.id == id }
         }
 
         override suspend fun guardarCategoria(categoria: Categoria) {
             categorias.value = (categorias.value.filterNot { it.id == categoria.id } + categoria)
                 .sortedBy { it.nombre }
+            todasCategorias.value = (todasCategorias.value.filterNot { it.id == categoria.id } + categoria)
+                .sortedBy { it.nombre }
+        }
+
+        override suspend fun eliminarCategoria(id: UUID) {
+            categorias.value = categorias.value.filterNot { it.id == id }
+        }
+
+        override suspend fun guardarMetodoPago(metodoPago: MetodoPago) {
+            metodosPago.value = (metodosPago.value.filterNot { it.id == metodoPago.id } + metodoPago)
+                .sortedBy { it.nombre }
+            todosMetodosPago.value = (todosMetodosPago.value.filterNot { it.id == metodoPago.id } + metodoPago)
+                .sortedBy { it.nombre }
+        }
+
+        override suspend fun eliminarMetodoPago(id: UUID) {
+            metodosPago.value = metodosPago.value.filterNot { it.id == id }
         }
     }
 
@@ -649,5 +690,123 @@ class InicioViewModelTest {
         assertFalse(viewModel.nuevoMovimientoState.value.mostrarDialogoNuevaCategoria)
         assertNull(viewModel.nuevoMovimientoState.value.errorNuevaCategoria)
         assertEquals(cantidadInicial + 1, catalogo.categorias.value.size)
+    }
+
+    @Test
+    fun `guardarCategoriaEditada actualiza nombre y color y bloquea duplicados`() = runTest {
+        val catalogo = FakeCatalogoRepository()
+        val transacciones = FakeTransaccionRepository()
+        val viewModel = InicioViewModel(
+            transaccionRepository = transacciones,
+            catalogoRepository = catalogo,
+            sesionLocalRepository = FakeSesionLocalRepository(),
+            fechaActual = { LocalDate.of(2026, 12, 22) },
+            zonaHoraria = ZoneOffset.UTC,
+        )
+
+        val existente = Transaccion(
+            descripcion = "Mercado",
+            montoCentavos = 1_000_000L,
+            tipo = TipoMovimiento.EGRESO,
+            fecha = Instant.parse("2026-12-10T10:00:00Z"),
+            moneda = "COP",
+            categoriaId = DatosInicialesDb.CATEGORIA_EGRESO_CASA_ID,
+            perfilId = DatosInicialesDb.PERFIL_PERSONAL_ID,
+            metodoPagoId = DatosInicialesDb.METODO_EFECTIVO_ID,
+        )
+        transacciones.guardar(existente)
+
+        viewModel.abrirNuevoMovimiento()
+        viewModel.abrirEditarCategoria(
+            EtiquetaCategoriaUi(DatosInicialesDb.CATEGORIA_EGRESO_CASA_ID, "Casa", "#38BDF8"),
+        )
+        viewModel.guardarCategoriaEditada(
+            DatosInicialesDb.CATEGORIA_EGRESO_CASA_ID,
+            "Personal",
+            "#A78BFA",
+        )
+        assertEquals("Ya existe una categoría con ese nombre", viewModel.nuevoMovimientoState.value.errorNuevaCategoria)
+
+        viewModel.guardarCategoriaEditada(
+            DatosInicialesDb.CATEGORIA_EGRESO_CASA_ID,
+            "Hogar",
+            "#A78BFA",
+        )
+        assertNull(viewModel.nuevoMovimientoState.value.errorNuevaCategoria)
+        assertFalse(viewModel.nuevoMovimientoState.value.mostrarDialogoNuevaCategoria)
+
+        viewModel.abrirDetalleTransaccion(existente.id)
+        assertEquals("Hogar", viewModel.detalleState.value?.categoriaNombre)
+        assertEquals("#A78BFA", viewModel.detalleState.value?.categoriaColorHex)
+    }
+
+    @Test
+    fun `eliminarCategoriaPersonalizada conserva etiqueta historica y bloquea borrar la ultima`() = runTest {
+        val catalogo = FakeCatalogoRepository()
+        val transacciones = FakeTransaccionRepository()
+        val viewModel = InicioViewModel(
+            transaccionRepository = transacciones,
+            catalogoRepository = catalogo,
+            sesionLocalRepository = FakeSesionLocalRepository(),
+            fechaActual = { LocalDate.of(2026, 12, 22) },
+            zonaHoraria = ZoneOffset.UTC,
+        )
+
+        val existente = Transaccion(
+            descripcion = "Arriendo",
+            montoCentavos = 1_000_000L,
+            tipo = TipoMovimiento.EGRESO,
+            fecha = Instant.parse("2026-12-10T10:00:00Z"),
+            moneda = "COP",
+            categoriaId = DatosInicialesDb.CATEGORIA_EGRESO_CASA_ID,
+            perfilId = DatosInicialesDb.PERFIL_PERSONAL_ID,
+            metodoPagoId = DatosInicialesDb.METODO_EFECTIVO_ID,
+        )
+        transacciones.guardar(existente)
+
+        viewModel.abrirNuevoMovimiento()
+        viewModel.eliminarCategoriaPersonalizada(DatosInicialesDb.CATEGORIA_EGRESO_CASA_ID)
+
+        assertFalse(catalogo.categorias.value.any { it.id == DatosInicialesDb.CATEGORIA_EGRESO_CASA_ID })
+        viewModel.abrirDetalleTransaccion(existente.id)
+        assertEquals("Casa", viewModel.detalleState.value?.categoriaNombre)
+
+        // Intentar eliminar hasta quedar 1 categoría: la última no debe eliminarse
+        val restantes = catalogo.categorias.value.filter { it.tipoPermitido == TipoMovimiento.EGRESO }
+        restantes.dropLast(1).forEach { viewModel.eliminarCategoriaPersonalizada(it.id) }
+        val ultima = catalogo.categorias.value.filter { it.tipoPermitido == TipoMovimiento.EGRESO }.single()
+        viewModel.eliminarCategoriaPersonalizada(ultima.id)
+
+        assertEquals(
+            "Debe quedar al menos una categoría disponible",
+            viewModel.nuevoMovimientoState.value.errorGestionCategorias,
+        )
+        assertEquals(1, catalogo.categorias.value.count { it.tipoPermitido == TipoMovimiento.EGRESO })
+    }
+
+    @Test
+    fun `guardarNuevoMovimiento aplica fecha, perfil y metodo de pago seleccionados`() = runTest {
+        val catalogo = FakeCatalogoRepository()
+        val transacciones = FakeTransaccionRepository()
+        val viewModel = InicioViewModel(
+            transaccionRepository = transacciones,
+            catalogoRepository = catalogo,
+            sesionLocalRepository = FakeSesionLocalRepository(),
+            fechaActual = { LocalDate.of(2026, 12, 22) },
+            zonaHoraria = ZoneOffset.UTC,
+        )
+
+        viewModel.abrirNuevoMovimiento()
+        viewModel.cambiarMonto("40.000")
+        viewModel.cambiarDescripcion("Taxi aeropuerto")
+        viewModel.cambiarFechaMovimiento(LocalDate.of(2026, 12, 15))
+        viewModel.seleccionarPerfilMovimiento(DatosInicialesDb.PERFIL_EMPRESA_ID)
+        viewModel.seleccionarMetodoPagoMovimiento(DatosInicialesDb.METODO_TARJETA_ID)
+        viewModel.guardarNuevoMovimiento()
+
+        val guardada = transacciones.transacciones.value.single()
+        assertEquals(LocalDate.of(2026, 12, 15), guardada.fecha.atZone(ZoneOffset.UTC).toLocalDate())
+        assertEquals(DatosInicialesDb.PERFIL_EMPRESA_ID, guardada.perfilId)
+        assertEquals(DatosInicialesDb.METODO_TARJETA_ID, guardada.metodoPagoId)
     }
 }
