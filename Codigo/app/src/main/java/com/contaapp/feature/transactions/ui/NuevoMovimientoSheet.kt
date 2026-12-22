@@ -3,6 +3,7 @@ package com.contaapp.feature.transactions.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,7 +24,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -32,8 +35,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -79,6 +87,9 @@ fun NuevoMovimientoSheet(
     onEntradaVoz: () -> Unit,
     onGuardar: () -> Unit,
     modifier: Modifier = Modifier,
+    onAbrirNuevaCategoria: () -> Unit = {},
+    onCerrarNuevaCategoria: () -> Unit = {},
+    onCrearCategoria: (nombre: String, colorHex: String) -> Unit = { _, _ -> },
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -100,6 +111,9 @@ fun NuevoMovimientoSheet(
             onAdjuntarComprobante = onAdjuntarComprobante,
             onEntradaVoz = onEntradaVoz,
             onGuardar = onGuardar,
+            onAbrirNuevaCategoria = onAbrirNuevaCategoria,
+            onCerrarNuevaCategoria = onCerrarNuevaCategoria,
+            onCrearCategoria = onCrearCategoria,
         )
     }
 }
@@ -116,6 +130,9 @@ fun NuevoMovimientoContenido(
     onEntradaVoz: () -> Unit,
     onGuardar: () -> Unit,
     modifier: Modifier = Modifier,
+    onAbrirNuevaCategoria: () -> Unit = {},
+    onCerrarNuevaCategoria: () -> Unit = {},
+    onCrearCategoria: (nombre: String, colorHex: String) -> Unit = { _, _ -> },
 ) {
     Column(
         modifier = modifier
@@ -171,6 +188,9 @@ fun NuevoMovimientoContenido(
                     onClick = { onSeleccionarCategoria(categoria.id) },
                 )
             }
+            item(key = "nueva_categoria") {
+                ChipNuevaCategoria(onClick = onAbrirNuevaCategoria)
+            }
         }
 
         Spacer(modifier = Modifier.height(14.dp))
@@ -214,6 +234,190 @@ fun NuevoMovimientoContenido(
             )
         }
     }
+
+    if (state.mostrarDialogoNuevaCategoria) {
+        DialogoNuevaCategoria(
+            tipo = state.tipo,
+            mensajeError = state.errorNuevaCategoria,
+            onCerrar = onCerrarNuevaCategoria,
+            onConfirmar = onCrearCategoria,
+        )
+    }
+}
+
+private val COLORES_CATEGORIA_DISPONIBLES = listOf(
+    "#38BDF8",
+    "#E87A5D",
+    "#F2B84B",
+    "#34D399",
+    "#A78BFA",
+    "#F472B6",
+    "#FB923C",
+    "#4FB3BF",
+)
+
+@Composable
+private fun ChipNuevaCategoria(
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = SuperficieTarjetaItem,
+        border = BorderStroke(1.dp, AcentoTealBorde),
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Add,
+                contentDescription = null,
+                tint = AcentoTealClaro,
+                modifier = Modifier.size(15.dp),
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = "Nueva",
+                color = AcentoTealClaro,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DialogoNuevaCategoria(
+    tipo: TipoMovimiento,
+    mensajeError: String?,
+    onCerrar: () -> Unit,
+    onConfirmar: (nombre: String, colorHex: String) -> Unit,
+) {
+    var nombre by remember { mutableStateOf("") }
+    var colorSeleccionado by remember { mutableStateOf(COLORES_CATEGORIA_DISPONIBLES.first()) }
+    val titulo = if (tipo == TipoMovimiento.INGRESO) {
+        "Nueva categoría de ingreso"
+    } else {
+        "Nueva categoría de gasto"
+    }
+
+    AlertDialog(
+        onDismissRequest = onCerrar,
+        containerColor = SuperficieOscura,
+        titleContentColor = TextoPrimario,
+        textContentColor = TextoSecundario,
+        title = {
+            Text(
+                text = titulo,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = SuperficieTarjetaItem,
+                    border = BorderStroke(1.dp, BordeSutil),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                    ) {
+                        if (nombre.isEmpty()) {
+                            Text(
+                                text = "Nombre (ej. Salud, Mascotas)",
+                                color = TextoSecundario,
+                                fontSize = 14.sp,
+                            )
+                        }
+                        BasicTextField(
+                            value = nombre,
+                            onValueChange = { nombre = it },
+                            singleLine = true,
+                            cursorBrush = SolidColor(AcentoTealClaro),
+                            textStyle = TextStyle(
+                                color = TextoPrimario,
+                                fontSize = 14.sp,
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+
+                if (mensajeError != null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = mensajeError,
+                        color = ColorEgreso,
+                        fontSize = 12.sp,
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Text(
+                    text = "Color",
+                    color = TextoSecundario,
+                    fontSize = 12.sp,
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    COLORES_CATEGORIA_DISPONIBLES.chunked(4).forEach { filaColores ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            filaColores.forEach { hex ->
+                                val seleccionado = colorSeleccionado == hex
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .background(parsearColorHex(hex))
+                                        .then(
+                                            if (seleccionado) {
+                                                Modifier.border(2.dp, TextoPrimario, CircleShape)
+                                            } else {
+                                                Modifier
+                                            },
+                                        )
+                                        .clickable { colorSeleccionado = hex },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirmar(nombre, colorSeleccionado) },
+                enabled = nombre.trim().isNotEmpty(),
+            ) {
+                Text(
+                    text = "Agregar",
+                    color = if (nombre.trim().isNotEmpty()) AcentoTealClaro else TextoSecundario,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onCerrar) {
+                Text(
+                    text = "Cancelar",
+                    color = TextoSecundario,
+                )
+            }
+        },
+    )
 }
 
 @Composable

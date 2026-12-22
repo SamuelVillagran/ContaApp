@@ -10,4 +10,5 @@ interface CatalogoRepository {
     fun observarCategorias(): Flow<List<Categoria>>
     fun observarMetodosPago(): Flow<List<MetodoPago>>
     suspend fun asegurarDatosIniciales()
+    suspend fun guardarCategoria(categoria: Categoria)
 }

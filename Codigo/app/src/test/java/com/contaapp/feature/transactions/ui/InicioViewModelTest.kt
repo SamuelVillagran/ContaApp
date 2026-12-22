@@ -56,6 +56,11 @@ class InicioViewModelTest {
             if (categorias.value.isEmpty()) categorias.value = DatosInicialesDb.categorias
             if (metodosPago.value.isEmpty()) metodosPago.value = DatosInicialesDb.metodosPago
         }
+
+        override suspend fun guardarCategoria(categoria: Categoria) {
+            categorias.value = (categorias.value.filterNot { it.id == categoria.id } + categoria)
+                .sortedBy { it.nombre }
+        }
     }
 
     private class FakeTransaccionRepository : TransaccionRepository {
@@ -566,5 +571,83 @@ class InicioViewModelTest {
         viewModel.exportarAExcel()
         assertEquals("No hay movimientos para exportar", viewModel.eventoExportacion.value?.mensaje)
         assertNull(viewModel.eventoExportacion.value?.uriArchivo)
+    }
+
+    @Test
+    fun `crearCategoriaPersonalizada la guarda, la autoselecciona y se usa en movimientos y detalle`() = runTest {
+        val catalogo = FakeCatalogoRepository()
+        val transacciones = FakeTransaccionRepository()
+        val sesion = FakeSesionLocalRepository()
+
+        val viewModel = InicioViewModel(
+            transaccionRepository = transacciones,
+            catalogoRepository = catalogo,
+            sesionLocalRepository = sesion,
+            fechaActual = { LocalDate.of(2026, 12, 22) },
+            zonaHoraria = ZoneOffset.UTC,
+        )
+
+        viewModel.abrirNuevoMovimiento()
+        viewModel.abrirDialogoNuevaCategoria()
+        assertTrue(viewModel.nuevoMovimientoState.value.mostrarDialogoNuevaCategoria)
+
+        viewModel.crearCategoriaPersonalizada("  Salud  ", "#A78BFA")
+
+        val form = viewModel.nuevoMovimientoState.value
+        assertFalse(form.mostrarDialogoNuevaCategoria)
+        assertNull(form.errorNuevaCategoria)
+
+        val creada = catalogo.categorias.value.first { it.nombre == "Salud" }
+        assertEquals(TipoMovimiento.EGRESO, creada.tipoPermitido)
+        assertEquals("#A78BFA", creada.colorHex)
+        assertEquals(creada.id, form.categoriaSeleccionadaId)
+        assertTrue(form.categorias.any { it.id == creada.id && it.nombre == "Salud" })
+
+        viewModel.cambiarMonto("25.000")
+        viewModel.cambiarDescripcion("Consulta médica")
+        viewModel.guardarNuevoMovimiento()
+
+        val guardada = transacciones.transacciones.value.single()
+        assertEquals(creada.id, guardada.categoriaId)
+        assertEquals("#A78BFA", viewModel.inicioState.value.transacciones.single().colorHex)
+
+        viewModel.abrirDetalleTransaccion(guardada.id)
+        assertEquals("Salud", viewModel.detalleState.value?.categoriaNombre)
+        assertEquals("#A78BFA", viewModel.detalleState.value?.categoriaColorHex)
+    }
+
+    @Test
+    fun `crearCategoriaPersonalizada rechaza nombres vacios o duplicados del mismo tipo y permite mismo nombre en otro tipo`() = runTest {
+        val catalogo = FakeCatalogoRepository()
+        val viewModel = InicioViewModel(
+            transaccionRepository = FakeTransaccionRepository(),
+            catalogoRepository = catalogo,
+            sesionLocalRepository = FakeSesionLocalRepository(),
+            fechaActual = { LocalDate.of(2026, 12, 22) },
+            zonaHoraria = ZoneOffset.UTC,
+        )
+
+        val cantidadInicial = catalogo.categorias.value.size
+
+        viewModel.abrirNuevoMovimiento()
+        viewModel.abrirDialogoNuevaCategoria()
+
+        // Nombre vacío
+        viewModel.crearCategoriaPersonalizada("   ", "#38BDF8")
+        assertEquals("Ingresa un nombre para la categoría", viewModel.nuevoMovimientoState.value.errorNuevaCategoria)
+        assertTrue(viewModel.nuevoMovimientoState.value.mostrarDialogoNuevaCategoria)
+
+        // Duplicado sin importar mayúsculas en EGRESO ("Casa" ya existe)
+        viewModel.crearCategoriaPersonalizada("casa", "#38BDF8")
+        assertEquals("Ya existe una categoría con ese nombre", viewModel.nuevoMovimientoState.value.errorNuevaCategoria)
+        assertTrue(viewModel.nuevoMovimientoState.value.mostrarDialogoNuevaCategoria)
+        assertEquals(cantidadInicial, catalogo.categorias.value.size)
+
+        // Mismo nombre "Casa" en INGRESO sí se permite
+        viewModel.cambiarTipo(TipoMovimiento.INGRESO)
+        viewModel.crearCategoriaPersonalizada("Casa", "#34D399")
+        assertFalse(viewModel.nuevoMovimientoState.value.mostrarDialogoNuevaCategoria)
+        assertNull(viewModel.nuevoMovimientoState.value.errorNuevaCategoria)
+        assertEquals(cantidadInicial + 1, catalogo.categorias.value.size)
     }
 }

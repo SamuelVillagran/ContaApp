@@ -329,6 +329,31 @@ class InicioViewModel(
             }
             cargando.value = false
         }
+
+        viewModelScope.launch {
+            categoriasState.collect { categorias ->
+                if (!mostrarNuevoMovimiento.value) return@collect
+                _nuevoMovimientoState.update { actual ->
+                    val actualizadas = categorias
+                        .filter { it.tipoPermitido == actual.tipo }
+                        .map { categoria ->
+                            EtiquetaCategoriaUi(
+                                id = categoria.id,
+                                nombre = categoria.nombre,
+                                colorHex = categoria.colorHex,
+                            )
+                        }
+                    val seleccion = actualizadas
+                        .firstOrNull { it.id == actual.categoriaSeleccionadaId }
+                        ?.id
+                        ?: actualizadas.firstOrNull()?.id
+                    actual.copy(
+                        categorias = actualizadas,
+                        categoriaSeleccionadaId = seleccion,
+                    )
+                }
+            }
+        }
     }
 
     fun seleccionarFiltroPerfil(perfilId: UUID?) {
@@ -453,6 +478,87 @@ class InicioViewModel(
     fun seleccionarCategoria(categoriaId: UUID) {
         _nuevoMovimientoState.update { actual ->
             actual.copy(categoriaSeleccionadaId = categoriaId, mensajeAviso = null)
+        }
+    }
+
+    fun abrirDialogoNuevaCategoria() {
+        _nuevoMovimientoState.update { actual ->
+            actual.copy(
+                mostrarDialogoNuevaCategoria = true,
+                errorNuevaCategoria = null,
+            )
+        }
+    }
+
+    fun cerrarDialogoNuevaCategoria() {
+        _nuevoMovimientoState.update { actual ->
+            actual.copy(
+                mostrarDialogoNuevaCategoria = false,
+                errorNuevaCategoria = null,
+            )
+        }
+    }
+
+    fun crearCategoriaPersonalizada(nombre: String, colorHex: String) {
+        val nombreLimpio = nombre.trim()
+        if (nombreLimpio.isEmpty()) {
+            _nuevoMovimientoState.update {
+                it.copy(errorNuevaCategoria = "Ingresa un nombre para la categoría")
+            }
+            return
+        }
+
+        val tipoActual = _nuevoMovimientoState.value.tipo
+        val yaExiste = categoriasState.value.any { categoria ->
+            categoria.tipoPermitido == tipoActual &&
+                categoria.nombre.equals(nombreLimpio, ignoreCase = true)
+        }
+        if (yaExiste) {
+            _nuevoMovimientoState.update {
+                it.copy(errorNuevaCategoria = "Ya existe una categoría con ese nombre")
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            runCatching {
+                val nueva = Categoria(
+                    nombre = nombreLimpio,
+                    tipoPermitido = tipoActual,
+                    colorHex = colorHex,
+                )
+                catalogoRepository.guardarCategoria(nueva)
+                nueva
+            }.onSuccess { nueva ->
+                val actualizadas = (
+                    categoriasState.value.filter { it.tipoPermitido == tipoActual } + nueva
+                    )
+                    .distinctBy { it.id }
+                    .sortedBy { it.nombre.lowercase() }
+                    .map { categoria ->
+                        EtiquetaCategoriaUi(
+                            id = categoria.id,
+                            nombre = categoria.nombre,
+                            colorHex = categoria.colorHex,
+                        )
+                    }
+
+                _nuevoMovimientoState.update { actual ->
+                    actual.copy(
+                        categorias = actualizadas,
+                        categoriaSeleccionadaId = nueva.id,
+                        mostrarDialogoNuevaCategoria = false,
+                        errorNuevaCategoria = null,
+                        mensajeAviso = null,
+                    )
+                }
+            }.onFailure { error ->
+                _nuevoMovimientoState.update {
+                    it.copy(
+                        errorNuevaCategoria = error.message ?: "No se pudo crear la categoría",
+                    )
+                }
+            }
         }
     }
 

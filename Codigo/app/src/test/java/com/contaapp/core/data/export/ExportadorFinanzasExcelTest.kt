@@ -41,6 +41,7 @@ class ExportadorFinanzasExcelTest {
         override fun observarCategorias(): Flow<List<Categoria>> = flowOf(DatosInicialesDb.categorias)
         override fun observarMetodosPago(): Flow<List<MetodoPago>> = flowOf(DatosInicialesDb.metodosPago)
         override suspend fun asegurarDatosIniciales() = Unit
+        override suspend fun guardarCategoria(categoria: Categoria) = Unit
     }
 
     private class FakeAlmacenamiento : AlmacenamientoExportacion {

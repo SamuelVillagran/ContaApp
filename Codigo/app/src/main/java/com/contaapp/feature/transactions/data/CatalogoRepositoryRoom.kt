@@ -63,4 +63,14 @@ class CatalogoRepositoryRoom(
             )
         }
     }
+
+    override suspend fun guardarCategoria(categoria: Categoria) {
+        categoriaDao.guardar(
+            categoria.aEntidad(
+                actualizadoEn = reloj(),
+                eliminadoEn = null,
+                estadoSync = EstadoSincronizacion.PENDIENTE_SUBIDA,
+            ),
+        )
+    }
 }

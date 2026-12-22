@@ -29,6 +29,8 @@ data class NuevoMovimientoUiState(
     val tieneComprobanteAdjunto: Boolean = false,
     val mensajeAviso: String? = null,
     val transaccionEditandoId: UUID? = null,
+    val mostrarDialogoNuevaCategoria: Boolean = false,
+    val errorNuevaCategoria: String? = null,
 ) {
     val esEdicion: Boolean
         get() = transaccionEditandoId != null

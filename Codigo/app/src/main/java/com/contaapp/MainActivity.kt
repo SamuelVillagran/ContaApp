@@ -280,6 +280,9 @@ private fun ContaAppRoot() {
                 viewModel.mostrarAviso("Entrada por voz estará disponible próximamente")
             },
             onGuardar = viewModel::guardarNuevoMovimiento,
+            onAbrirNuevaCategoria = viewModel::abrirDialogoNuevaCategoria,
+            onCerrarNuevaCategoria = viewModel::cerrarDialogoNuevaCategoria,
+            onCrearCategoria = viewModel::crearCategoriaPersonalizada,
         )
     }
 }
