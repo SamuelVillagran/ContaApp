@@ -54,6 +54,17 @@ interface TransaccionDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun guardar(transaccion: TransaccionEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun guardarTodos(transacciones: List<TransaccionEntity>)
+
+    @Query("SELECT * FROM transacciones")
+    suspend fun obtenerTodosParaSync(): List<TransaccionEntity>
+
+    @Query("SELECT COUNT(*) FROM transacciones WHERE estado_sync != :estadoSincronizado")
+    suspend fun contarPendientesSync(
+        estadoSincronizado: EstadoSincronizacion = EstadoSincronizacion.SINCRONIZADO,
+    ): Int
+
     @Query(
         """
         UPDATE transacciones

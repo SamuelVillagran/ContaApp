@@ -30,6 +30,17 @@ interface PerfilDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun guardar(perfil: PerfilEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun guardarTodos(perfiles: List<PerfilEntity>)
+
+    @Query("SELECT * FROM perfiles")
+    suspend fun obtenerTodosParaSync(): List<PerfilEntity>
+
+    @Query("SELECT COUNT(*) FROM perfiles WHERE estado_sync != :estadoSincronizado")
+    suspend fun contarPendientesSync(
+        estadoSincronizado: EstadoSincronizacion = EstadoSincronizacion.SINCRONIZADO,
+    ): Int
+
     @Query(
         """
         UPDATE perfiles

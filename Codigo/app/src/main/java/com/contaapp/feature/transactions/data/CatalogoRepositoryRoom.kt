@@ -41,13 +41,14 @@ class CatalogoRepositoryRoom(
         metodoPagoDao.observarTodos().map { lista -> lista.map { it.aDominio() } }
 
     override suspend fun asegurarDatosIniciales() {
-        val ahora = reloj()
+        // Las semillas iniciales usan timestamp 0L y estado SINCRONIZADO para que
+        // nunca ganen sobre ediciones o eliminaciones reales sincronizadas desde otro dispositivo.
         if (perfilDao.contarActivos() == 0) {
             perfilDao.insertarTodos(
                 DatosInicialesDb.perfiles.map {
                     it.aEntidad(
-                        actualizadoEn = ahora,
-                        estadoSync = EstadoSincronizacion.PENDIENTE_SUBIDA,
+                        actualizadoEn = 0L,
+                        estadoSync = EstadoSincronizacion.SINCRONIZADO,
                     )
                 },
             )
@@ -56,8 +57,8 @@ class CatalogoRepositoryRoom(
             metodoPagoDao.insertarTodos(
                 DatosInicialesDb.metodosPago.map {
                     it.aEntidad(
-                        actualizadoEn = ahora,
-                        estadoSync = EstadoSincronizacion.PENDIENTE_SUBIDA,
+                        actualizadoEn = 0L,
+                        estadoSync = EstadoSincronizacion.SINCRONIZADO,
                     )
                 },
             )
@@ -66,8 +67,8 @@ class CatalogoRepositoryRoom(
             categoriaDao.insertarTodas(
                 DatosInicialesDb.categorias.map {
                     it.aEntidad(
-                        actualizadoEn = ahora,
-                        estadoSync = EstadoSincronizacion.PENDIENTE_SUBIDA,
+                        actualizadoEn = 0L,
+                        estadoSync = EstadoSincronizacion.SINCRONIZADO,
                     )
                 },
             )

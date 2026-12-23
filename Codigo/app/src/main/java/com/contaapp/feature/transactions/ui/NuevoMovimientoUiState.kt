@@ -45,6 +45,9 @@ data class NuevoMovimientoUiState(
     val mostrarGestionCategorias: Boolean = false,
     val categoriaEnEdicion: EtiquetaCategoriaUi? = null,
     val errorGestionCategorias: String? = null,
+    val rutaComprobante: String? = null,
+    val escuchandoVoz: Boolean = false,
+    val procesandoComprobante: Boolean = false,
 ) {
     val esEdicion: Boolean
         get() = transaccionEditandoId != null

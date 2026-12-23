@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -68,6 +69,10 @@ import com.contaapp.core.ui.theme.SuperficieTarjetaItem
 import com.contaapp.core.ui.theme.TextoPrimario
 import com.contaapp.core.ui.theme.TextoSecundario
 import com.contaapp.core.ui.theme.parsearColorHex
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.util.UUID
 
 private val MONEDAS_SOPORTADAS = listOf("COP", "USD", "EUR", "MXN", "ARS", "PEN", "CLP")
@@ -101,6 +106,10 @@ fun ConfiguracionScreen(
     onEliminarMetodoPago: (UUID) -> Unit,
     onLimpiarError: () -> Unit,
     modifier: Modifier = Modifier,
+    onConectarGoogle: () -> Unit = {},
+    onSincronizarAhora: () -> Unit = {},
+    onDesvincularGoogle: () -> Unit = {},
+    onLimpiarMensajeNube: () -> Unit = {},
 ) {
     var mostrarDialogoPerfil by remember { mutableStateOf(false) }
     var perfilEnEdicion by remember { mutableStateOf<Perfil?>(null) }
@@ -113,6 +122,7 @@ fun ConfiguracionScreen(
     var metodoEnEdicion by remember { mutableStateOf<MetodoPago?>(null) }
 
     var confirmacion by remember { mutableStateOf<ConfirmacionEliminacion?>(null) }
+    var confirmarDesvincularGoogle by remember { mutableStateOf(false) }
 
     val categoriasMostradas = if (tipoCategoriasTab == TipoMovimiento.EGRESO) {
         state.categoriasGasto
@@ -435,18 +445,191 @@ fun ConfiguracionScreen(
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
                         )
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(14.dp))
+                        HorizontalDivider(color = BordeSutil, thickness = 1.dp)
+                        Spacer(modifier = Modifier.height(14.dp))
                         Text(
-                            text = "Sincronización con Google",
+                            text = "Cuenta de Google y respaldo en Drive",
                             color = TextoSecundario,
                             fontSize = 12.sp,
                         )
-                        Text(
-                            text = state.cuentaGoogleVinculada
-                                ?: "Modo local activo (vinculación con Google próximamente)",
-                            color = TextoPrimario,
-                            fontSize = 13.sp,
-                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        val cuentaVinculada = state.cuentaGoogleVinculada
+                        if (cuentaVinculada == null) {
+                            Text(
+                                text = "Modo local activo · Conecta tu cuenta de Google para respaldar y sincronizar tus datos en una carpeta privada de tu Google Drive.",
+                                color = TextoPrimario,
+                                fontSize = 13.sp,
+                                lineHeight = 19.sp,
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (state.sincronizandoNube) AcentoTeal.copy(alpha = 0.6f) else AcentoTeal,
+                                border = BorderStroke(1.dp, AcentoTealBorde),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(enabled = !state.sincronizandoNube, onClick = onConectarGoogle),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 12.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (state.sincronizandoNube) {
+                                        CircularProgressIndicator(
+                                            color = TextoPrimario,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                    }
+                                    Text(
+                                        text = if (state.sincronizandoNube) "Conectando..." else "Conectar con Google",
+                                        color = TextoPrimario,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = cuentaVinculada,
+                                        color = TextoPrimario,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = state.ultimaSincronizacionMs?.let { ts ->
+                                            "Última sincronización: ${formatearFechaHoraSync(ts)}"
+                                        } ?: "Pendiente de primera sincronización",
+                                        color = TextoSecundario,
+                                        fontSize = 12.sp,
+                                    )
+                                }
+                                if (state.cambiosPendientesSync > 0) {
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = AcentoTeal.copy(alpha = 0.2f),
+                                        border = BorderStroke(1.dp, AcentoTealBorde),
+                                    ) {
+                                        val etiquetaPendientes = if (state.cambiosPendientesSync == 1) {
+                                            "1 pendiente"
+                                        } else {
+                                            "${state.cambiosPendientesSync} pendientes"
+                                        }
+                                        Text(
+                                            text = etiquetaPendientes,
+                                            color = AcentoTealClaro,
+                                            fontSize = 11.sp,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (state.sincronizandoNube) AcentoTeal.copy(alpha = 0.6f) else AcentoTeal,
+                                    border = BorderStroke(1.dp, AcentoTealBorde),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable(enabled = !state.sincronizandoNube, onClick = onSincronizarAhora),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 11.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        if (state.sincronizandoNube) {
+                                            CircularProgressIndicator(
+                                                color = TextoPrimario,
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                        }
+                                        Text(
+                                            text = if (state.sincronizandoNube) "Sincronizando..." else "Sincronizar ahora",
+                                            color = TextoPrimario,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = SuperficieTarjetaItem,
+                                    border = BorderStroke(1.dp, ColorEgreso.copy(alpha = 0.45f)),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable(enabled = !state.sincronizandoNube) {
+                                            confirmarDesvincularGoogle = true
+                                        },
+                                ) {
+                                    Box(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = "Desvincular",
+                                            color = ColorEgreso,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (state.mensajeEstadoNube != null) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = AcentoTeal.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, AcentoTealBorde),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = state.mensajeEstadoNube,
+                                        color = TextoPrimario,
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(onClick = onLimpiarMensajeNube) {
+                                        Text("OK", color = AcentoTealClaro, fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -534,6 +717,44 @@ fun ConfiguracionScreen(
             },
         )
     }
+
+    if (confirmarDesvincularGoogle) {
+        AlertDialog(
+            onDismissRequest = { confirmarDesvincularGoogle = false },
+            containerColor = SuperficieOscura,
+            titleContentColor = TextoPrimario,
+            textContentColor = TextoSecundario,
+            title = { Text("Desvincular cuenta de Google", fontWeight = FontWeight.SemiBold) },
+            text = {
+                Text(
+                    "Se cerrará la conexión con Google Drive en este dispositivo. Tus datos locales se conservarán intactos y podrás volver a vincular la cuenta cuando quieras.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmarDesvincularGoogle = false
+                        onDesvincularGoogle()
+                    },
+                ) {
+                    Text("Desvincular", color = ColorEgreso, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmarDesvincularGoogle = false }) {
+                    Text("Cancelar", color = TextoSecundario)
+                }
+            },
+        )
+    }
+}
+
+private fun formatearFechaHoraSync(timestampMs: Long): String {
+    val formatter = DateTimeFormatter.ofPattern("d MMM yyyy · HH:mm", Locale.forLanguageTag("es-CO"))
+    return Instant.ofEpochMilli(timestampMs)
+        .atZone(ZoneId.systemDefault())
+        .format(formatter)
+        .replace(".", "")
 }
 
 @Composable

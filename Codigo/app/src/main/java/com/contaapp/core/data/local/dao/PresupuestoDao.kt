@@ -25,6 +25,17 @@ interface PresupuestoDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun guardar(presupuesto: PresupuestoEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun guardarTodos(presupuestos: List<PresupuestoEntity>)
+
+    @Query("SELECT * FROM presupuestos")
+    suspend fun obtenerTodosParaSync(): List<PresupuestoEntity>
+
+    @Query("SELECT COUNT(*) FROM presupuestos WHERE estado_sync != :estadoSincronizado")
+    suspend fun contarPendientesSync(
+        estadoSincronizado: EstadoSincronizacion = EstadoSincronizacion.SINCRONIZADO,
+    ): Int
+
     @Query(
         """
         UPDATE presupuestos

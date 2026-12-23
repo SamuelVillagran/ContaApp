@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -115,6 +116,7 @@ fun NuevoMovimientoSheet(
     onIniciarEditarCategoria: (EtiquetaCategoriaUi) -> Unit = {},
     onGuardarCategoriaEditada: (id: UUID, nombre: String, colorHex: String) -> Unit = { _, _, _ -> },
     onEliminarCategoria: (UUID) -> Unit = {},
+    onQuitarComprobante: () -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -147,6 +149,7 @@ fun NuevoMovimientoSheet(
             onIniciarEditarCategoria = onIniciarEditarCategoria,
             onGuardarCategoriaEditada = onGuardarCategoriaEditada,
             onEliminarCategoria = onEliminarCategoria,
+            onQuitarComprobante = onQuitarComprobante,
         )
     }
 }
@@ -175,6 +178,7 @@ fun NuevoMovimientoContenido(
     onIniciarEditarCategoria: (EtiquetaCategoriaUi) -> Unit = {},
     onGuardarCategoriaEditada: (id: UUID, nombre: String, colorHex: String) -> Unit = { _, _, _ -> },
     onEliminarCategoria: (UUID) -> Unit = {},
+    onQuitarComprobante: () -> Unit = {},
 ) {
     var mostrarSelectorFecha by remember { mutableStateOf(false) }
     var mostrarSelectorPerfil by remember { mutableStateOf(false) }
@@ -320,16 +324,35 @@ fun NuevoMovimientoContenido(
 
         CampoDescripcionConAcciones(
             descripcion = state.descripcion,
+            escuchandoVoz = state.escuchandoVoz,
+            procesandoComprobante = state.procesandoComprobante,
+            tieneComprobante = state.rutaComprobante != null || state.tieneComprobanteAdjunto,
             onCambiarDescripcion = onCambiarDescripcion,
             onAdjuntarComprobante = onAdjuntarComprobante,
             onEntradaVoz = onEntradaVoz,
+            onQuitarComprobante = onQuitarComprobante,
         )
 
-        if (state.mensajeAviso != null) {
+        if (state.procesandoComprobante) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(
+                    color = AcentoTealClaro,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = state.mensajeAviso ?: "Escaneando comprobante...",
+                    color = AcentoTealClaro,
+                    fontSize = 12.sp,
+                )
+            }
+        } else if (state.mensajeAviso != null) {
             Spacer(modifier = Modifier.height(10.dp))
             Text(
                 text = state.mensajeAviso,
-                color = AcentoTealClaro,
+                color = if (state.escuchandoVoz) ColorEgreso else AcentoTealClaro,
                 fontSize = 12.sp,
             )
         }
@@ -1025,9 +1048,13 @@ private fun ChipCategoriaMovimiento(
 @Composable
 private fun CampoDescripcionConAcciones(
     descripcion: String,
+    escuchandoVoz: Boolean,
+    procesandoComprobante: Boolean,
+    tieneComprobante: Boolean,
     onCambiarDescripcion: (String) -> Unit,
     onAdjuntarComprobante: () -> Unit,
     onEntradaVoz: () -> Unit,
+    onQuitarComprobante: () -> Unit,
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -1064,20 +1091,56 @@ private fun CampoDescripcionConAcciones(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onAdjuntarComprobante) {
-                    IconoCamara(
-                        color = TextoSecundario,
-                        modifier = Modifier.size(20.dp),
-                    )
+                if (tieneComprobante) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = AcentoTeal,
+                        border = BorderStroke(1.dp, AcentoTealBorde),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable(onClick = onQuitarComprobante),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Comprobante adjunto",
+                                color = TextoPrimario,
+                                fontSize = 11.sp,
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Quitar comprobante",
+                                tint = TextoPrimario,
+                                modifier = Modifier.size(13.dp),
+                            )
+                        }
+                    }
+                } else {
+                    Spacer(modifier = Modifier.width(1.dp))
                 }
-                IconButton(onClick = onEntradaVoz) {
-                    IconoMicrofono(
-                        color = TextoSecundario,
-                        modifier = Modifier.size(20.dp),
-                    )
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onAdjuntarComprobante,
+                        enabled = !procesandoComprobante,
+                    ) {
+                        IconoCamara(
+                            color = if (tieneComprobante) AcentoTealClaro else TextoSecundario,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    IconButton(onClick = onEntradaVoz) {
+                        IconoMicrofono(
+                            color = if (escuchandoVoz) ColorEgreso else TextoSecundario,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
             }
         }

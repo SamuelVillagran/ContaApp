@@ -36,12 +36,16 @@ class PreferenciasSesionLocal(
         preferencias.edit().apply {
             if (correoNormalizado == null) {
                 remove(CLAVE_CUENTA_GOOGLE)
+                remove(CLAVE_ULTIMA_SINCRONIZACION_MS)
             } else {
                 putString(CLAVE_CUENTA_GOOGLE, correoNormalizado)
             }
             apply()
         }
-        _estadoSesion.value = _estadoSesion.value.copy(cuentaGoogleVinculada = correoNormalizado)
+        _estadoSesion.value = _estadoSesion.value.copy(
+            cuentaGoogleVinculada = correoNormalizado,
+            ultimaSincronizacionMs = if (correoNormalizado == null) null else _estadoSesion.value.ultimaSincronizacionMs,
+        )
     }
 
     override fun registrarSincronizacion(timestampMs: Long) {

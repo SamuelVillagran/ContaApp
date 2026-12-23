@@ -13,5 +13,9 @@ data class ConfiguracionUiState(
     val metodosPago: List<MetodoPago> = emptyList(),
     val rutaExportaciones: String = "Documents/ContaApp",
     val cuentaGoogleVinculada: String? = null,
+    val ultimaSincronizacionMs: Long? = null,
+    val sincronizandoNube: Boolean = false,
+    val cambiosPendientesSync: Int = 0,
+    val mensajeEstadoNube: String? = null,
     val mensajeError: String? = null,
 )

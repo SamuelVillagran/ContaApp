@@ -31,6 +31,17 @@ interface CategoriaDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun guardar(categoria: CategoriaEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun guardarTodos(categorias: List<CategoriaEntity>)
+
+    @Query("SELECT * FROM categorias")
+    suspend fun obtenerTodosParaSync(): List<CategoriaEntity>
+
+    @Query("SELECT COUNT(*) FROM categorias WHERE estado_sync != :estadoSincronizado")
+    suspend fun contarPendientesSync(
+        estadoSincronizado: EstadoSincronizacion = EstadoSincronizacion.SINCRONIZADO,
+    ): Int
+
     @Query(
         """
         UPDATE categorias

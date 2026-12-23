@@ -28,6 +28,16 @@ class PresupuestoRepositoryRoomTest {
             datos.value = datos.value.filterNot { it.id == presupuesto.id } + presupuesto
         }
 
+        override suspend fun guardarTodos(presupuestos: List<PresupuestoEntity>) {
+            val ids = presupuestos.map { it.id }.toSet()
+            datos.value = datos.value.filterNot { it.id in ids } + presupuestos
+        }
+
+        override suspend fun obtenerTodosParaSync(): List<PresupuestoEntity> = datos.value
+
+        override suspend fun contarPendientesSync(estadoSincronizado: EstadoSincronizacion): Int =
+            datos.value.count { it.estadoSync != estadoSincronizado }
+
         override suspend fun marcarEliminado(
             id: UUID,
             eliminadoEn: Long,

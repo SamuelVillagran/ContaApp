@@ -83,6 +83,7 @@ fun TransaccionEntity.aDominio(): Transaccion = Transaccion(
     categoriaId = categoriaId,
     perfilId = perfilId,
     metodoPagoId = metodoPagoId,
+    rutaComprobante = rutaComprobante,
 )
 
 fun Transaccion.aEntidad(
@@ -102,6 +103,7 @@ fun Transaccion.aEntidad(
     actualizadoEn = actualizadoEn,
     eliminadoEn = eliminadoEn,
     estadoSync = estadoSync,
+    rutaComprobante = rutaComprobante,
 )
 
 fun PresupuestoEntity.aDominio(): Presupuesto = Presupuesto(

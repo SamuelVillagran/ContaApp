@@ -1,17 +1,21 @@
 package com.contaapp.feature.transactions.ui
 
 import com.contaapp.core.data.local.DatosInicialesDb
+import com.contaapp.core.data.storage.AlmacenamientoComprobantes
+import com.contaapp.core.domain.model.BorradorVoz
 import com.contaapp.core.domain.model.Categoria
 import com.contaapp.core.domain.model.MetodoPago
 import com.contaapp.core.domain.model.Perfil
 import com.contaapp.core.domain.model.TipoMovimiento
 import com.contaapp.core.domain.model.Transaccion
+import com.contaapp.core.domain.repository.BorradorVozRepository
 import com.contaapp.core.domain.repository.CatalogoRepository
 import com.contaapp.core.domain.repository.EstadoSesionLocal
 import com.contaapp.core.domain.repository.ExportadorExcel
 import com.contaapp.core.domain.repository.ResultadoExportacion
 import com.contaapp.core.domain.repository.SesionLocalRepository
 import com.contaapp.core.domain.repository.TransaccionRepository
+import com.contaapp.feature.voice.domain.ReconocedorOcr
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -808,5 +812,95 @@ class InicioViewModelTest {
         assertEquals(LocalDate.of(2026, 12, 15), guardada.fecha.atZone(ZoneOffset.UTC).toLocalDate())
         assertEquals(DatosInicialesDb.PERFIL_EMPRESA_ID, guardada.perfilId)
         assertEquals(DatosInicialesDb.METODO_TARJETA_ID, guardada.metodoPagoId)
+    }
+
+    @Test
+    fun `procesarEntradaVoz prellena formulario, guarda borrador y permite guardar movimiento`() = runTest {
+        val borradores = mutableListOf<BorradorVoz>()
+        val borradorRepo = object : BorradorVozRepository {
+            override suspend fun guardar(borrador: BorradorVoz) {
+                borradores.add(borrador)
+            }
+        }
+        val transacciones = FakeTransaccionRepository()
+        val viewModel = InicioViewModel(
+            transaccionRepository = transacciones,
+            catalogoRepository = FakeCatalogoRepository(),
+            sesionLocalRepository = FakeSesionLocalRepository(),
+            fechaActual = { LocalDate.of(2026, 12, 22) },
+            zonaHoraria = ZoneOffset.UTC,
+            borradorVozRepository = borradorRepo,
+            ioDispatcher = testDispatcher,
+        )
+
+        viewModel.abrirNuevoMovimiento()
+        viewModel.procesarEntradaVoz("gasté 50.000 en mercado")
+
+        val form = viewModel.nuevoMovimientoState.value
+        assertEquals(TipoMovimiento.EGRESO, form.tipo)
+        assertEquals("50.000", form.montoTexto)
+        assertEquals("Mercado", form.descripcion)
+        assertEquals(DatosInicialesDb.CATEGORIA_EGRESO_CASA_ID, form.categoriaSeleccionadaId)
+        assertEquals(1, borradores.size)
+
+        viewModel.guardarNuevoMovimiento()
+        val guardada = transacciones.transacciones.value.single()
+        assertEquals(5_000_000L, guardada.montoCentavos)
+        assertEquals("Mercado", guardada.descripcion)
+        assertEquals(TipoMovimiento.EGRESO, guardada.tipo)
+    }
+
+    @Test
+    fun `procesarComprobanteDesdeUri escanea OCR, adjunta foto, expone en detalle y permite quitar`() = runTest {
+        val almacenamientoFake = object : AlmacenamientoComprobantes {
+            override fun guardarDesdeUri(uriString: String): Result<String> =
+                Result.success("/data/files/comprobantes/recibo1.jpg")
+            override fun crearArchivoTemporalCamara(): Result<Pair<String, String>> =
+                Result.success("/tmp/cam.jpg" to "content://tmp/cam.jpg")
+        }
+        val ocrFake = object : ReconocedorOcr {
+            override suspend fun extraerTexto(rutaArchivo: String): Result<String> = Result.success(
+                """
+                TIENDAS D1
+                FECHA: 18/12/2026
+                TOTAL A PAGAR $ 50.000
+                """.trimIndent(),
+            )
+        }
+        val transacciones = FakeTransaccionRepository()
+        val viewModel = InicioViewModel(
+            transaccionRepository = transacciones,
+            catalogoRepository = FakeCatalogoRepository(),
+            sesionLocalRepository = FakeSesionLocalRepository(),
+            fechaActual = { LocalDate.of(2026, 12, 22) },
+            zonaHoraria = ZoneOffset.UTC,
+            ioDispatcher = testDispatcher,
+            almacenamientoComprobantes = almacenamientoFake,
+            reconocedorOcr = ocrFake,
+        )
+
+        viewModel.abrirNuevoMovimiento()
+        viewModel.procesarComprobanteDesdeUri("content://galeria/foto1.jpg")
+
+        val form = viewModel.nuevoMovimientoState.value
+        assertEquals("/data/files/comprobantes/recibo1.jpg", form.rutaComprobante)
+        assertTrue(form.tieneComprobanteAdjunto)
+        assertEquals("50.000", form.montoTexto)
+        assertEquals("Tiendas D1", form.descripcion)
+        assertEquals(LocalDate.of(2026, 12, 18), form.fechaSeleccionada)
+        assertEquals(DatosInicialesDb.CATEGORIA_EGRESO_CASA_ID, form.categoriaSeleccionadaId)
+
+        viewModel.guardarNuevoMovimiento()
+        val guardada = transacciones.transacciones.value.single()
+        assertEquals("/data/files/comprobantes/recibo1.jpg", guardada.rutaComprobante)
+
+        viewModel.abrirDetalleTransaccion(guardada.id)
+        assertEquals("/data/files/comprobantes/recibo1.jpg", viewModel.detalleState.value?.rutaComprobante)
+
+        viewModel.abrirEditarMovimiento()
+        viewModel.quitarComprobanteAdjunto()
+        assertNull(viewModel.nuevoMovimientoState.value.rutaComprobante)
+        viewModel.guardarNuevoMovimiento()
+        assertNull(transacciones.transacciones.value.single().rutaComprobante)
     }
 }

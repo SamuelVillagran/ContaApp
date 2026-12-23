@@ -40,6 +40,13 @@ class CatalogoRepositoryRoomTest {
         override suspend fun guardar(perfil: PerfilEntity) {
             datos.value = datos.value.filterNot { it.id == perfil.id } + perfil
         }
+        override suspend fun guardarTodos(perfiles: List<PerfilEntity>) {
+            val ids = perfiles.map { it.id }.toSet()
+            datos.value = datos.value.filterNot { it.id in ids } + perfiles
+        }
+        override suspend fun obtenerTodosParaSync(): List<PerfilEntity> = datos.value
+        override suspend fun contarPendientesSync(estadoSincronizado: EstadoSincronizacion): Int =
+            datos.value.count { it.estadoSync != estadoSincronizado }
         override suspend fun marcarEliminado(
             id: UUID,
             eliminadoEn: Long,
@@ -68,6 +75,13 @@ class CatalogoRepositoryRoomTest {
         override suspend fun guardar(categoria: CategoriaEntity) {
             datos.value = datos.value.filterNot { it.id == categoria.id } + categoria
         }
+        override suspend fun guardarTodos(categorias: List<CategoriaEntity>) {
+            val ids = categorias.map { it.id }.toSet()
+            datos.value = datos.value.filterNot { it.id in ids } + categorias
+        }
+        override suspend fun obtenerTodosParaSync(): List<CategoriaEntity> = datos.value
+        override suspend fun contarPendientesSync(estadoSincronizado: EstadoSincronizacion): Int =
+            datos.value.count { it.estadoSync != estadoSincronizado }
         override suspend fun marcarEliminada(
             id: UUID,
             eliminadoEn: Long,
@@ -94,6 +108,13 @@ class CatalogoRepositoryRoomTest {
         override suspend fun guardar(metodo: MetodoPagoEntity) {
             datos.value = datos.value.filterNot { it.id == metodo.id } + metodo
         }
+        override suspend fun guardarTodos(metodos: List<MetodoPagoEntity>) {
+            val ids = metodos.map { it.id }.toSet()
+            datos.value = datos.value.filterNot { it.id in ids } + metodos
+        }
+        override suspend fun obtenerTodosParaSync(): List<MetodoPagoEntity> = datos.value
+        override suspend fun contarPendientesSync(estadoSincronizado: EstadoSincronizacion): Int =
+            datos.value.count { it.estadoSync != estadoSincronizado }
         override suspend fun marcarEliminado(
             id: UUID,
             eliminadoEn: Long,

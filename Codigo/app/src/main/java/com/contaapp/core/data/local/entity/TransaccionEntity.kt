@@ -59,4 +59,6 @@ data class TransaccionEntity(
     val eliminadoEn: Long? = null,
     @ColumnInfo(name = "estado_sync")
     val estadoSync: EstadoSincronizacion = EstadoSincronizacion.PENDIENTE_SUBIDA,
+    @ColumnInfo(name = "ruta_comprobante")
+    val rutaComprobante: String? = null,
 )

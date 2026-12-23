@@ -9,6 +9,12 @@ import com.contaapp.core.domain.model.TipoPerfil
 import com.contaapp.core.domain.repository.CatalogoRepository
 import com.contaapp.core.domain.repository.EstadoSesionLocal
 import com.contaapp.core.domain.repository.SesionLocalRepository
+import com.contaapp.feature.sync.domain.ClienteNubeDrive
+import com.contaapp.feature.sync.domain.FuenteDatosLocalSync
+import com.contaapp.feature.sync.domain.PerfilSyncDto
+import com.contaapp.feature.sync.domain.SincronizadorCuentaGoogle
+import com.contaapp.feature.sync.domain.SnapshotRemotoDrive
+import com.contaapp.feature.sync.domain.SnapshotSincronizacion
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -71,8 +77,41 @@ class ConfiguracionViewModelTest {
         override fun actualizarPerfilActivo(perfilId: UUID?) {
             _estado.value = _estado.value.copy(perfilActivoId = perfilId)
         }
-        override fun vincularCuentaGoogle(correo: String?) = Unit
-        override fun registrarSincronizacion(timestampMs: Long) = Unit
+        override fun vincularCuentaGoogle(correo: String?) {
+            _estado.value = _estado.value.copy(
+                cuentaGoogleVinculada = correo,
+                ultimaSincronizacionMs = if (correo == null) null else _estado.value.ultimaSincronizacionMs,
+            )
+        }
+        override fun registrarSincronizacion(timestampMs: Long) {
+            _estado.value = _estado.value.copy(ultimaSincronizacionMs = timestampMs)
+        }
+    }
+
+    private class FakeFuenteSync(var pendientes: Int = 2) : FuenteDatosLocalSync {
+        var snapshot = SnapshotSincronizacion(
+            perfiles = listOf(PerfilSyncDto("p1", "Personal", "PERSONAL", "COP", actualizadoEn = 100L)),
+        )
+        override suspend fun leerSnapshotLocal(): SnapshotSincronizacion = snapshot
+        override suspend fun aplicarSnapshotSincronizado(snapshot: SnapshotSincronizacion) {
+            this.snapshot = snapshot
+            pendientes = 0
+        }
+        override suspend fun contarCambiosPendientes(): Int = pendientes
+    }
+
+    private class FakeClienteDrive(
+        var fallo: Throwable? = null,
+    ) : ClienteNubeDrive {
+        override suspend fun obtenerCorreoCuenta(accessToken: String): Result<String> =
+            fallo?.let { Result.failure(it) } ?: Result.success("usuario@gmail.com")
+        override suspend fun descargarSnapshot(accessToken: String): Result<SnapshotRemotoDrive?> =
+            fallo?.let { Result.failure(it) } ?: Result.success(null)
+        override suspend fun subirSnapshot(
+            accessToken: String,
+            fileIdExistente: String?,
+            contenidoJson: String,
+        ): Result<String> = fallo?.let { Result.failure(it) } ?: Result.success("file-1")
     }
 
     @Before
@@ -136,5 +175,63 @@ class ConfiguracionViewModelTest {
         vm.eliminarMetodoPago(catalogo.metodos.value.single().id)
         assertEquals("Debe quedar al menos un método de pago activo", vm.configuracionState.value.mensajeError)
         assertEquals(1, catalogo.metodos.value.size)
+    }
+
+    @Test
+    fun `sincroniza cuenta Google actualiza estado y desvincula correctamente`() = runTest {
+        val catalogo = FakeCatalogoRepository()
+        val sesion = FakeSesionLocalRepository()
+        val fuente = FakeFuenteSync(pendientes = 2)
+        val nube = FakeClienteDrive()
+        val sincronizador = SincronizadorCuentaGoogle(fuente, nube, sesion, reloj = { 42_000L })
+        val vm = ConfiguracionViewModel(
+            catalogoRepository = catalogo,
+            sesionLocalRepository = sesion,
+            rutaExportaciones = "Documents/ContaApp",
+            sincronizadorCuentaGoogle = sincronizador,
+            fuenteDatosLocalSync = fuente,
+            ioDispatcher = testDispatcher,
+        )
+
+        assertEquals(2, vm.configuracionState.value.cambiosPendientesSync)
+
+        vm.iniciarSincronizacionConToken(accessToken = "tok", correo = "maria@gmail.com")
+
+        assertEquals("maria@gmail.com", vm.configuracionState.value.cuentaGoogleVinculada)
+        assertEquals(42_000L, vm.configuracionState.value.ultimaSincronizacionMs)
+        assertEquals(0, vm.configuracionState.value.cambiosPendientesSync)
+        assertEquals("Sincronizado: 1 enviados, 0 descargados.", vm.configuracionState.value.mensajeEstadoNube)
+        assertNull(vm.configuracionState.value.mensajeError)
+
+        vm.desvincularCuentaGoogle()
+
+        assertNull(vm.configuracionState.value.cuentaGoogleVinculada)
+        assertNull(vm.configuracionState.value.ultimaSincronizacionMs)
+        assertEquals(
+            "Cuenta de Google desvinculada. Tus datos locales se conservan.",
+            vm.configuracionState.value.mensajeEstadoNube,
+        )
+    }
+
+    @Test
+    fun `reporta error cuando falla sincronizacion con Google Drive`() = runTest {
+        val catalogo = FakeCatalogoRepository()
+        val sesion = FakeSesionLocalRepository()
+        val fuente = FakeFuenteSync(pendientes = 1)
+        val nube = FakeClienteDrive(fallo = IllegalStateException("Sin red"))
+        val sincronizador = SincronizadorCuentaGoogle(fuente, nube, sesion)
+        val vm = ConfiguracionViewModel(
+            catalogoRepository = catalogo,
+            sesionLocalRepository = sesion,
+            rutaExportaciones = "Documents/ContaApp",
+            sincronizadorCuentaGoogle = sincronizador,
+            fuenteDatosLocalSync = fuente,
+            ioDispatcher = testDispatcher,
+        )
+
+        vm.iniciarSincronizacionConToken(accessToken = "tok", correo = "maria@gmail.com")
+
+        assertEquals("Sin red", vm.configuracionState.value.mensajeError)
+        assertNull(vm.configuracionState.value.cuentaGoogleVinculada)
     }
 }

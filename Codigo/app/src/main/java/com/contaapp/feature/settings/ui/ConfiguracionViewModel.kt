@@ -11,18 +11,33 @@ import com.contaapp.core.domain.model.TipoMovimiento
 import com.contaapp.core.domain.model.TipoPerfil
 import com.contaapp.core.domain.repository.CatalogoRepository
 import com.contaapp.core.domain.repository.SesionLocalRepository
+import com.contaapp.feature.sync.domain.FuenteDatosLocalSync
+import com.contaapp.feature.sync.domain.SincronizadorCuentaGoogle
+import com.contaapp.feature.sync.domain.TokenExpiradoException
 import java.util.UUID
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private data class EstadoNubeInterno(
+    val sincronizando: Boolean = false,
+    val pendientes: Int = 0,
+    val mensajeEstado: String? = null,
+)
 
 class ConfiguracionViewModel(
     private val catalogoRepository: CatalogoRepository,
     private val sesionLocalRepository: SesionLocalRepository,
     rutaExportaciones: String,
+    private val sincronizadorCuentaGoogle: SincronizadorCuentaGoogle? = null,
+    private val fuenteDatosLocalSync: FuenteDatosLocalSync? = null,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
     private val perfilesState = catalogoRepository.observarPerfiles()
@@ -35,14 +50,36 @@ class ConfiguracionViewModel(
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val mensajeError = MutableStateFlow<String?>(null)
+    private val sincronizandoNube = MutableStateFlow(false)
+    private val cambiosPendientesSync = MutableStateFlow(0)
+    private val mensajeEstadoNube = MutableStateFlow<String?>(null)
+
+    private val estadoNubeFlow = combine(
+        sincronizandoNube,
+        cambiosPendientesSync,
+        mensajeEstadoNube,
+    ) { sincronizando, pendientes, mensaje ->
+        EstadoNubeInterno(
+            sincronizando = sincronizando,
+            pendientes = pendientes,
+            mensajeEstado = mensaje,
+        )
+    }
+
+    private val sesionYMensajesFlow = combine(
+        sesionLocalRepository.estadoSesion,
+        mensajeError,
+        estadoNubeFlow,
+    ) { sesion, error, nube ->
+        Triple(sesion, error, nube)
+    }
 
     val configuracionState: StateFlow<ConfiguracionUiState> = combine(
         perfilesState,
         categoriasState,
         metodosPagoState,
-        sesionLocalRepository.estadoSesion,
-        mensajeError,
-    ) { perfiles, categorias, metodosPago, sesion, error ->
+        sesionYMensajesFlow,
+    ) { perfiles, categorias, metodosPago, (sesion, error, nube) ->
         ConfiguracionUiState(
             perfiles = perfiles,
             perfilActivoId = sesion.perfilActivoId?.takeIf { id -> perfiles.any { it.id == id } },
@@ -51,6 +88,10 @@ class ConfiguracionViewModel(
             metodosPago = metodosPago,
             rutaExportaciones = rutaExportaciones,
             cuentaGoogleVinculada = sesion.cuentaGoogleVinculada,
+            ultimaSincronizacionMs = sesion.ultimaSincronizacionMs,
+            sincronizandoNube = nube.sincronizando,
+            cambiosPendientesSync = nube.pendientes,
+            mensajeEstadoNube = nube.mensajeEstado,
             mensajeError = error,
         )
     }.stateIn(
@@ -58,6 +99,10 @@ class ConfiguracionViewModel(
         started = SharingStarted.Eagerly,
         initialValue = ConfiguracionUiState(rutaExportaciones = rutaExportaciones),
     )
+
+    init {
+        refrescarPendientesSync()
+    }
 
     fun seleccionarPerfilActivo(id: UUID?) {
         sesionLocalRepository.actualizarPerfilActivo(id)
@@ -93,6 +138,7 @@ class ConfiguracionViewModel(
                 catalogoRepository.guardarPerfil(perfil)
             }.onSuccess {
                 mensajeError.value = null
+                refrescarPendientesSync()
             }.onFailure { error ->
                 mensajeError.value = error.message ?: "No se pudo guardar el perfil"
             }
@@ -113,6 +159,7 @@ class ConfiguracionViewModel(
                     sesionLocalRepository.actualizarPerfilActivo(null)
                 }
                 mensajeError.value = null
+                refrescarPendientesSync()
             }.onFailure { error ->
                 mensajeError.value = error.message ?: "No se pudo eliminar el perfil"
             }
@@ -151,6 +198,7 @@ class ConfiguracionViewModel(
                 catalogoRepository.guardarCategoria(categoria)
             }.onSuccess {
                 mensajeError.value = null
+                refrescarPendientesSync()
             }.onFailure { error ->
                 mensajeError.value = error.message ?: "No se pudo guardar la categoría"
             }
@@ -170,6 +218,7 @@ class ConfiguracionViewModel(
                 catalogoRepository.eliminarCategoria(id)
             }.onSuccess {
                 mensajeError.value = null
+                refrescarPendientesSync()
             }.onFailure { error ->
                 mensajeError.value = error.message ?: "No se pudo eliminar la categoría"
             }
@@ -202,6 +251,7 @@ class ConfiguracionViewModel(
                 catalogoRepository.guardarMetodoPago(metodo)
             }.onSuccess {
                 mensajeError.value = null
+                refrescarPendientesSync()
             }.onFailure { error ->
                 mensajeError.value = error.message ?: "No se pudo guardar el método de pago"
             }
@@ -219,10 +269,83 @@ class ConfiguracionViewModel(
                 catalogoRepository.eliminarMetodoPago(id)
             }.onSuccess {
                 mensajeError.value = null
+                refrescarPendientesSync()
             }.onFailure { error ->
                 mensajeError.value = error.message ?: "No se pudo eliminar el método de pago"
             }
         }
+    }
+
+    fun refrescarPendientesSync() {
+        val fuente = fuenteDatosLocalSync ?: return
+        viewModelScope.launch {
+            runCatching {
+                withContext(ioDispatcher) { fuente.contarCambiosPendientes() }
+            }.onSuccess { cantidad ->
+                cambiosPendientesSync.value = cantidad
+            }
+        }
+    }
+
+    fun iniciarSincronizacionConToken(
+        accessToken: String,
+        correo: String? = null,
+        onTokenExpirado: (() -> Unit)? = null,
+    ) {
+        val sincronizador = sincronizadorCuentaGoogle ?: run {
+            mensajeError.value = "La sincronización con Google Drive no está configurada"
+            return
+        }
+        if (sincronizandoNube.value) return
+
+        sincronizandoNube.value = true
+        mensajeError.value = null
+        mensajeEstadoNube.value = null
+
+        viewModelScope.launch {
+            val resultado = withContext(ioDispatcher) {
+                sincronizador.sincronizarConToken(
+                    accessToken = accessToken,
+                    correoConocido = correo,
+                )
+            }
+            sincronizandoNube.value = false
+            resultado.onSuccess { resumen ->
+                mensajeEstadoNube.value = if (resumen.registrosSubidos == 0 && resumen.registrosDescargados == 0) {
+                    "Sincronizado correctamente. Todo está al día."
+                } else {
+                    "Sincronizado: ${resumen.registrosSubidos} enviados, ${resumen.registrosDescargados} descargados."
+                }
+                refrescarPendientesSync()
+            }.onFailure { error ->
+                if (error is TokenExpiradoException && onTokenExpirado != null) {
+                    onTokenExpirado()
+                } else {
+                    mensajeError.value = error.message ?: "No se pudo completar la sincronización con Google Drive."
+                }
+            }
+        }
+    }
+
+    fun desvincularCuentaGoogle() {
+        val sincronizador = sincronizadorCuentaGoogle
+        if (sincronizador != null) {
+            sincronizador.desvincularCuenta()
+        } else {
+            sesionLocalRepository.vincularCuentaGoogle(null)
+        }
+        sincronizandoNube.value = false
+        mensajeError.value = null
+        mensajeEstadoNube.value = "Cuenta de Google desvinculada. Tus datos locales se conservan."
+    }
+
+    fun reportarErrorNube(mensaje: String) {
+        sincronizandoNube.value = false
+        mensajeError.value = mensaje
+    }
+
+    fun limpiarMensajeNube() {
+        mensajeEstadoNube.value = null
     }
 
     fun limpiarError() {
@@ -241,6 +364,8 @@ class ConfiguracionViewModel(
                         catalogoRepository = container.catalogoRepository,
                         sesionLocalRepository = container.sesionLocalRepository,
                         rutaExportaciones = container.almacenamientoExportacion.rutaCarpetaVisible,
+                        sincronizadorCuentaGoogle = container.sincronizadorCuentaGoogle,
+                        fuenteDatosLocalSync = container.fuenteDatosLocalSync,
                     ) as T
                 }
             }

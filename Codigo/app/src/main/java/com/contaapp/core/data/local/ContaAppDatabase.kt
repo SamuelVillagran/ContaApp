@@ -5,6 +5,8 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.contaapp.core.data.local.dao.BorradorVozDao
 import com.contaapp.core.data.local.dao.CategoriaDao
 import com.contaapp.core.data.local.dao.MetodoPagoDao
@@ -27,7 +29,7 @@ import com.contaapp.core.data.local.entity.TransaccionEntity
         PresupuestoEntity::class,
         BorradorVozEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 @TypeConverters(ConvertoresRoom::class)
@@ -43,6 +45,12 @@ abstract class ContaAppDatabase : RoomDatabase() {
     companion object {
         private const val NOMBRE_BASE_DATOS = "contaapp.db"
 
+        val MIGRACION_1_A_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE transacciones ADD COLUMN ruta_comprobante TEXT")
+            }
+        }
+
         @Volatile
         private var instancia: ContaAppDatabase? = null
 
@@ -52,9 +60,12 @@ abstract class ContaAppDatabase : RoomDatabase() {
                     context.applicationContext,
                     ContaAppDatabase::class.java,
                     NOMBRE_BASE_DATOS,
-                ).build().also { creada ->
-                    instancia = creada
-                }
+                )
+                    .addMigrations(MIGRACION_1_A_2)
+                    .build()
+                    .also { creada ->
+                        instancia = creada
+                    }
             }
         }
     }

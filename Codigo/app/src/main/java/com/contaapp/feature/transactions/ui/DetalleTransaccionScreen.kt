@@ -1,8 +1,11 @@
 package com.contaapp.feature.transactions.ui
 
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +36,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -42,14 +46,22 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import java.io.File
+import kotlin.math.max
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.contaapp.core.domain.model.TipoMovimiento
 import com.contaapp.core.ui.theme.BordeSutil
 import com.contaapp.core.ui.theme.ColorEgreso
@@ -376,6 +388,17 @@ private fun DatoMetadato(
 private fun TarjetaComprobanteAdjunto(
     rutaComprobante: String?,
 ) {
+    var mostrarPantallaCompleta by remember { mutableStateOf(false) }
+    val imagenMiniatura by produceState<ImageBitmap?>(initialValue = null, key1 = rutaComprobante) {
+        value = if (rutaComprobante.isNullOrBlank()) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                cargarImagenEscalada(rutaComprobante, maxDimension = 1024)
+            }
+        }
+    }
+
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
@@ -394,35 +417,84 @@ private fun TarjetaComprobanteAdjunto(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                color = SuperficieTarjetaItem,
-                border = BorderStroke(1.dp, BordeSutil),
-            ) {
-                Row(
+            val bitmap = imagenMiniatura
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap,
+                    contentDescription = "Foto del comprobante",
+                    contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .height(190.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { mostrarPantallaCompleta = true },
+                )
+            } else {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = SuperficieTarjetaItem,
+                    border = BorderStroke(1.dp, BordeSutil),
                 ) {
-                    IconoDocumentoComprobante(
-                        color = TextoSecundario,
-                        modifier = Modifier.size(28.dp),
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Text(
-                        text = rutaComprobante?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
-                            ?: "Sin comprobante adjunto",
-                        color = if (rutaComprobante != null) TextoPrimario else TextoSecundario,
-                        fontSize = 14.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconoDocumentoComprobante(
+                            color = TextoSecundario,
+                            modifier = Modifier.size(28.dp),
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            text = rutaComprobante?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+                                ?: "Sin comprobante adjunto",
+                            color = if (rutaComprobante != null) TextoPrimario else TextoSecundario,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
     }
+
+    if (mostrarPantallaCompleta && imagenMiniatura != null) {
+        Dialog(onDismissRequest = { mostrarPantallaCompleta = false }) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = FondoOscuro,
+                border = BorderStroke(1.dp, BordeSutil),
+            ) {
+                Image(
+                    bitmap = imagenMiniatura!!,
+                    contentDescription = "Comprobante ampliado",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { mostrarPantallaCompleta = false }
+                        .padding(8.dp),
+                )
+            }
+        }
+    }
+}
+
+private fun cargarImagenEscalada(ruta: String, maxDimension: Int): ImageBitmap? {
+    val archivo = File(ruta)
+    if (!archivo.exists()) return null
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(archivo.absolutePath, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+    var inSampleSize = 1
+    while (max(bounds.outWidth / inSampleSize, bounds.outHeight / inSampleSize) > maxDimension) {
+        inSampleSize *= 2
+    }
+    val opciones = BitmapFactory.Options().apply { this.inSampleSize = inSampleSize }
+    return BitmapFactory.decodeFile(archivo.absolutePath, opciones)?.asImageBitmap()
 }
 
 @Composable

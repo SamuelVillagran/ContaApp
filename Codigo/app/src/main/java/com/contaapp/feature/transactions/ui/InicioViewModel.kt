@@ -4,16 +4,22 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.contaapp.AppContainer
+import com.contaapp.core.data.storage.AlmacenamientoComprobantes
 import com.contaapp.core.domain.model.Categoria
 import com.contaapp.core.domain.model.MetodoPago
 import com.contaapp.core.domain.model.Perfil
 import com.contaapp.core.domain.model.TipoMovimiento
 import com.contaapp.core.domain.model.Transaccion
+import com.contaapp.core.domain.repository.BorradorVozRepository
 import com.contaapp.core.domain.repository.CatalogoRepository
 import com.contaapp.core.domain.repository.ExportadorExcel
 import com.contaapp.core.domain.repository.ResultadoExportacion
 import com.contaapp.core.domain.repository.SesionLocalRepository
 import com.contaapp.core.domain.repository.TransaccionRepository
+import com.contaapp.feature.voice.domain.ParserReciboOcr
+import com.contaapp.feature.voice.domain.ParserTextoVoz
+import com.contaapp.feature.voice.domain.ReconocedorOcr
+import com.contaapp.feature.voice.domain.ResultadoAnalisisEntrada
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -51,6 +57,11 @@ class InicioViewModel(
     private val zonaHoraria: ZoneId = ZoneId.systemDefault(),
     private val exportadorExcel: ExportadorExcel? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val borradorVozRepository: BorradorVozRepository? = null,
+    private val almacenamientoComprobantes: AlmacenamientoComprobantes? = null,
+    private val reconocedorOcr: ReconocedorOcr? = null,
+    private val parserTextoVoz: ParserTextoVoz = ParserTextoVoz(),
+    private val parserReciboOcr: ParserReciboOcr = ParserReciboOcr(),
 ) : ViewModel() {
 
     private val hoy: LocalDate = fechaActual()
@@ -115,6 +126,7 @@ class InicioViewModel(
                 perfilNombre = perfil?.nombre ?: "Personal",
                 metodoPagoNombre = metodoPago?.nombre ?: "Efectivo",
                 moneda = tx.moneda,
+                rutaComprobante = tx.rutaComprobante,
             )
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
@@ -479,6 +491,8 @@ class InicioViewModel(
             metodoPagoSeleccionadoId = transaccion.metodoPagoId
                 .takeIf { id -> opcionesMetodos.any { it.id == id } }
                 ?: opcionesMetodos.firstOrNull()?.id,
+            rutaComprobante = transaccion.rutaComprobante,
+            tieneComprobanteAdjunto = transaccion.rutaComprobante != null,
         )
         mostrarNuevoMovimiento.value = true
     }
@@ -786,6 +800,168 @@ class InicioViewModel(
         }
     }
 
+    fun actualizarEscuchandoVoz(escuchando: Boolean) {
+        _nuevoMovimientoState.update { actual ->
+            actual.copy(
+                escuchandoVoz = escuchando,
+                mensajeAviso = if (escuchando) {
+                    "Escuchando... di por ejemplo: gasté 50.000 en mercado"
+                } else {
+                    actual.mensajeAviso
+                },
+            )
+        }
+    }
+
+    fun procesarEntradaVoz(transcripcion: String) {
+        val analisis = parserTextoVoz.analizar(
+            transcripcion = transcripcion,
+            categorias = categoriasState.value,
+            hoy = fechaActual(),
+        ) ?: run {
+            _nuevoMovimientoState.update {
+                it.copy(
+                    escuchandoVoz = false,
+                    mensajeAviso = "No se reconoció texto. Intenta de nuevo.",
+                )
+            }
+            return
+        }
+
+        borradorVozRepository?.let { repo ->
+            viewModelScope.launch {
+                runCatching { repo.guardar(analisis.borrador) }
+            }
+        }
+
+        aplicarAnalisisAlFormulario(
+            analisis = analisis,
+            mensajeExito = "Borrador por voz detectado. Revisa y guarda.",
+            escuchandoVoz = false,
+        )
+    }
+
+    fun procesarComprobanteDesdeUri(uriString: String) {
+        val almacenamiento = almacenamientoComprobantes ?: run {
+            mostrarAviso("El almacenamiento de comprobantes no está configurado")
+            return
+        }
+
+        _nuevoMovimientoState.update {
+            it.copy(procesandoComprobante = true, mensajeAviso = "Escaneando comprobante...")
+        }
+
+        viewModelScope.launch {
+            val rutaResult = withContext(ioDispatcher) {
+                almacenamiento.guardarDesdeUri(uriString)
+            }
+            val rutaGuardada = rutaResult.getOrElse { error ->
+                _nuevoMovimientoState.update {
+                    it.copy(
+                        procesandoComprobante = false,
+                        mensajeAviso = error.message ?: "No se pudo guardar la foto del comprobante",
+                    )
+                }
+                return@launch
+            }
+
+            val ocr = reconocedorOcr
+            if (ocr == null) {
+                _nuevoMovimientoState.update {
+                    it.copy(
+                        rutaComprobante = rutaGuardada,
+                        tieneComprobanteAdjunto = true,
+                        procesandoComprobante = false,
+                        mensajeAviso = "Comprobante adjunto. Completa los datos manualmente.",
+                    )
+                }
+                return@launch
+            }
+
+            val textoOcr = withContext(ioDispatcher) { ocr.extraerTexto(rutaGuardada) }
+                .getOrDefault("")
+            procesarComprobanteTextoDirecto(rutaGuardada = rutaGuardada, textoOcr = textoOcr)
+        }
+    }
+
+    fun procesarComprobanteTextoDirecto(rutaGuardada: String, textoOcr: String) {
+        val analisis = parserReciboOcr.analizar(
+            textoOcr = textoOcr,
+            categorias = categoriasState.value,
+        )
+
+        if (analisis == null) {
+            _nuevoMovimientoState.update {
+                it.copy(
+                    rutaComprobante = rutaGuardada,
+                    tieneComprobanteAdjunto = true,
+                    procesandoComprobante = false,
+                    mensajeAviso = "Comprobante adjunto (no se detectó texto legible).",
+                )
+            }
+            return
+        }
+
+        _nuevoMovimientoState.update {
+            it.copy(
+                rutaComprobante = rutaGuardada,
+                tieneComprobanteAdjunto = true,
+                procesandoComprobante = false,
+            )
+        }
+
+        val mensaje = if (analisis.borrador.montoSugeridoCentavos != null) {
+            "Comprobante escaneado. Revisa y guarda."
+        } else {
+            "Comprobante adjunto. Verifica el monto antes de guardar."
+        }
+        aplicarAnalisisAlFormulario(
+            analisis = analisis,
+            mensajeExito = mensaje,
+            escuchandoVoz = false,
+        )
+    }
+
+    fun quitarComprobanteAdjunto() {
+        _nuevoMovimientoState.update {
+            it.copy(
+                rutaComprobante = null,
+                tieneComprobanteAdjunto = false,
+            )
+        }
+    }
+
+    private fun aplicarAnalisisAlFormulario(
+        analisis: ResultadoAnalisisEntrada,
+        mensajeExito: String,
+        escuchandoVoz: Boolean,
+    ) {
+        _nuevoMovimientoState.update { actual ->
+            val tipoFinal = analisis.borrador.tipoSugerido ?: actual.tipo
+            val categoriasTipo = obtenerCategoriasUi(tipoFinal)
+            val categoriaIdFinal = analisis.borrador.categoriaSugeridaId
+                ?.takeIf { id -> categoriasTipo.any { it.id == id } }
+                ?: actual.categoriaSeleccionadaId?.takeIf { id -> categoriasTipo.any { it.id == id } }
+                ?: categoriasTipo.firstOrNull()?.id
+            val montoFinal = analisis.borrador.montoSugeridoCentavos
+                ?.let(::formatearCentavosParaEntrada)
+                ?: actual.montoTexto
+            val descripcionFinal = analisis.descripcionSugerida.ifBlank { actual.descripcion }
+
+            actual.copy(
+                tipo = tipoFinal,
+                categorias = categoriasTipo,
+                categoriaSeleccionadaId = categoriaIdFinal,
+                montoTexto = montoFinal,
+                descripcion = descripcionFinal,
+                fechaSeleccionada = analisis.fechaSugerida ?: actual.fechaSeleccionada,
+                escuchandoVoz = escuchandoVoz,
+                procesandoComprobante = false,
+                mensajeAviso = mensajeExito,
+            )
+        }
+    }
+
     fun guardarNuevoMovimiento() {
         val formulario = _nuevoMovimientoState.value
         val montoCentavos = formulario.montoCentavos ?: return
@@ -832,6 +1008,7 @@ class InicioViewModel(
                 categoriaId = categoriaId,
                 perfilId = perfil.id,
                 metodoPagoId = metodoPago.id,
+                rutaComprobante = formulario.rutaComprobante,
             )
         } else {
             val fechaElegida = formulario.fechaSeleccionada
@@ -849,6 +1026,7 @@ class InicioViewModel(
                 categoriaId = categoriaId,
                 perfilId = perfil.id,
                 metodoPagoId = metodoPago.id,
+                rutaComprobante = formulario.rutaComprobante,
             )
         }
 
@@ -935,6 +1113,11 @@ class InicioViewModel(
                         catalogoRepository = container.catalogoRepository,
                         sesionLocalRepository = container.sesionLocalRepository,
                         exportadorExcel = container.exportadorExcel,
+                        borradorVozRepository = container.borradorVozRepository,
+                        almacenamientoComprobantes = container.almacenamientoComprobantes,
+                        reconocedorOcr = container.reconocedorOcr,
+                        parserTextoVoz = container.parserTextoVoz,
+                        parserReciboOcr = container.parserReciboOcr,
                     ) as T
                 }
             }

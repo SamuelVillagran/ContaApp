@@ -14,6 +14,7 @@ data class Transaccion(
     val categoriaId: UUID,
     val perfilId: UUID,
     val metodoPagoId: UUID,
+    val rutaComprobante: String? = null,
 ) {
     init {
         require(descripcion.isNotBlank()) {

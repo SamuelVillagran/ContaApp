@@ -79,6 +79,16 @@ class TransaccionRepositoryRoomTest {
             datos.value = datos.value.filterNot { it.id == transaccion.id } + transaccion
         }
 
+        override suspend fun guardarTodos(transacciones: List<TransaccionEntity>) {
+            val ids = transacciones.map { it.id }.toSet()
+            datos.value = datos.value.filterNot { it.id in ids } + transacciones
+        }
+
+        override suspend fun obtenerTodosParaSync(): List<TransaccionEntity> = datos.value
+
+        override suspend fun contarPendientesSync(estadoSincronizado: EstadoSincronizacion): Int =
+            datos.value.count { it.estadoSync != estadoSincronizado }
+
         override suspend fun marcarEliminada(
             id: UUID,
             eliminadoEn: Long,

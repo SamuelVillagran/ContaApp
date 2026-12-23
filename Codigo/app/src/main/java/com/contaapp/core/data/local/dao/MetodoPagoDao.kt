@@ -27,6 +27,17 @@ interface MetodoPagoDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun guardar(metodo: MetodoPagoEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun guardarTodos(metodos: List<MetodoPagoEntity>)
+
+    @Query("SELECT * FROM metodos_pago")
+    suspend fun obtenerTodosParaSync(): List<MetodoPagoEntity>
+
+    @Query("SELECT COUNT(*) FROM metodos_pago WHERE estado_sync != :estadoSincronizado")
+    suspend fun contarPendientesSync(
+        estadoSincronizado: EstadoSincronizacion = EstadoSincronizacion.SINCRONIZADO,
+    ): Int
+
     @Query(
         """
         UPDATE metodos_pago
