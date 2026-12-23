@@ -12,7 +12,9 @@ import com.contaapp.core.domain.repository.BorradorVozRepository
 import com.contaapp.core.domain.repository.CatalogoRepository
 import com.contaapp.core.domain.repository.EstadoSesionLocal
 import com.contaapp.core.domain.repository.ExportadorExcel
+import com.contaapp.core.domain.repository.ImportadorExcel
 import com.contaapp.core.domain.repository.ResultadoExportacion
+import com.contaapp.core.domain.repository.ResultadoImportacion
 import com.contaapp.core.domain.repository.SesionLocalRepository
 import com.contaapp.core.domain.repository.TransaccionRepository
 import com.contaapp.feature.voice.domain.ReconocedorOcr
@@ -1004,5 +1006,67 @@ class InicioViewModelTest {
 
         viewModel.procesarEntradaVoz("gasté 50 mil en escritorio que va en la categoría viajes")
         assertEquals(DatosInicialesDb.CATEGORIA_EGRESO_CASA_ID, viewModel.nuevoMovimientoState.value.categoriaSeleccionadaId)
+    }
+
+    @Test
+    fun `importarDesdeExcel reporta exito, duplicados omitidos, archivo vacio y error`() = runTest {
+        val importadorFake = object : ImportadorExcel {
+            var proximoResultado: Result<ResultadoImportacion> = Result.success(
+                ResultadoImportacion.Importado(
+                    cantidadImportados = 3,
+                    cantidadOmitidosDuplicados = 1,
+                    cantidadFilasInvalidas = 1,
+                    perfilesCreados = 1,
+                    categoriasCreadas = 0,
+                    metodosPagoCreados = 0,
+                ),
+            )
+
+            override suspend fun importar(uriArchivo: String): Result<ResultadoImportacion> = proximoResultado
+        }
+
+        val viewModel = InicioViewModel(
+            transaccionRepository = FakeTransaccionRepository(),
+            catalogoRepository = FakeCatalogoRepository(),
+            sesionLocalRepository = FakeSesionLocalRepository(),
+            fechaActual = { LocalDate.of(2026, 12, 22) },
+            zonaHoraria = ZoneOffset.UTC,
+            importadorExcel = importadorFake,
+            ioDispatcher = testDispatcher,
+        )
+
+        viewModel.importarDesdeExcel("content://test/finanzas.xlsx")
+        assertEquals(
+            "Se importaron 3 movimientos (1 omitidos por duplicado, 1 filas inválidas)",
+            viewModel.eventoExportacion.value?.mensaje,
+        )
+        assertNull(viewModel.eventoExportacion.value?.uriArchivo)
+
+        importadorFake.proximoResultado = Result.success(
+            ResultadoImportacion.Importado(
+                cantidadImportados = 0,
+                cantidadOmitidosDuplicados = 4,
+                cantidadFilasInvalidas = 0,
+                perfilesCreados = 0,
+                categoriasCreadas = 0,
+                metodosPagoCreados = 0,
+            ),
+        )
+        viewModel.importarDesdeExcel("content://test/finanzas.xlsx")
+        assertEquals(
+            "No había movimientos nuevos (4 ya registrados)",
+            viewModel.eventoExportacion.value?.mensaje,
+        )
+
+        importadorFake.proximoResultado = Result.success(ResultadoImportacion.SinMovimientos)
+        viewModel.importarDesdeExcel("content://test/vacio.xlsx")
+        assertEquals(
+            "El archivo Excel no contiene movimientos válidos para importar",
+            viewModel.eventoExportacion.value?.mensaje,
+        )
+
+        importadorFake.proximoResultado = Result.failure(IllegalArgumentException("Formato inválido"))
+        viewModel.importarDesdeExcel("content://test/malo.xlsx")
+        assertEquals("Formato inválido", viewModel.eventoExportacion.value?.mensaje)
     }
 }

@@ -76,6 +76,15 @@ class ExportadorFinanzasExcelTest {
                 ),
             )
         }
+
+        override fun leerArchivoImportado(uri: String): Result<ByteArray> {
+            val bytes = ultimoContenido
+            return if (bytes != null) {
+                Result.success(bytes)
+            } else {
+                Result.failure(IllegalStateException("Sin archivo cargado"))
+            }
+        }
     }
 
     @Test
@@ -134,6 +143,22 @@ class ExportadorFinanzasExcelTest {
         assertEquals(2, resultado.cantidadAnios)
         assertEquals(2, resultado.cantidadMovimientos)
         assertEquals(GeneradorExcelXlsx.MIME_TYPE_XLSX, almacenamiento.ultimoMimeType)
-        assertTrue((almacenamiento.ultimoContenido?.size ?: 0) > 0)
+        val contenido = almacenamiento.ultimoContenido!!
+        assertTrue(contenido.isNotEmpty())
+
+        // Verificar que la exportación incluye tablas para todos los perfiles activos del catálogo
+        val entradasTexto = buildMap {
+            java.util.zip.ZipInputStream(java.io.ByteArrayInputStream(contenido)).use { zip ->
+                var entrada = zip.nextEntry
+                while (entrada != null) {
+                    put(entrada.name, zip.readBytes().toString(java.nio.charset.StandardCharsets.UTF_8))
+                    entrada = zip.nextEntry
+                }
+            }
+        }
+        val hoja2026 = entradasTexto.getValue("xl/worksheets/sheet1.xml")
+        assertTrue(hoja2026.contains("Tabla General"))
+        assertTrue(hoja2026.contains("Perfil · Personal"))
+        assertTrue(hoja2026.contains("Perfil · Empresa"))
     }
 }
