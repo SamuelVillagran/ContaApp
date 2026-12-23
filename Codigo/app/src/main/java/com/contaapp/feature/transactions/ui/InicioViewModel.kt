@@ -13,7 +13,9 @@ import com.contaapp.core.domain.model.Transaccion
 import com.contaapp.core.domain.repository.BorradorVozRepository
 import com.contaapp.core.domain.repository.CatalogoRepository
 import com.contaapp.core.domain.repository.ExportadorExcel
+import com.contaapp.core.domain.repository.ImportadorExcel
 import com.contaapp.core.domain.repository.ResultadoExportacion
+import com.contaapp.core.domain.repository.ResultadoImportacion
 import com.contaapp.core.domain.repository.SesionLocalRepository
 import com.contaapp.core.domain.repository.TransaccionRepository
 import com.contaapp.feature.voice.domain.ParserReciboOcr
@@ -56,6 +58,7 @@ class InicioViewModel(
     private val fechaActual: () -> LocalDate = LocalDate::now,
     private val zonaHoraria: ZoneId = ZoneId.systemDefault(),
     private val exportadorExcel: ExportadorExcel? = null,
+    private val importadorExcel: ImportadorExcel? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val borradorVozRepository: BorradorVozRepository? = null,
     private val almacenamientoComprobantes: AlmacenamientoComprobantes? = null,
@@ -452,6 +455,54 @@ class InicioViewModel(
             }.onFailure { error ->
                 _eventoExportacion.value = EventoExportacionUi(
                     mensaje = error.message ?: "No se pudo exportar el archivo Excel",
+                )
+            }
+        }
+    }
+
+    fun importarDesdeExcel(uriArchivo: String) {
+        val importador = importadorExcel ?: run {
+            _eventoExportacion.value = EventoExportacionUi(
+                mensaje = "El importador de Excel no está configurado",
+            )
+            return
+        }
+
+        viewModelScope.launch {
+            val resultado = withContext(ioDispatcher) { importador.importar(uriArchivo) }
+            resultado.onSuccess { estado ->
+                val mensaje = when (estado) {
+                    ResultadoImportacion.SinMovimientos ->
+                        "El archivo Excel no contiene movimientos válidos para importar"
+
+                    is ResultadoImportacion.Importado -> {
+                        if (estado.cantidadImportados == 0 && estado.cantidadOmitidosDuplicados > 0) {
+                            "No había movimientos nuevos (${estado.cantidadOmitidosDuplicados} ya registrados)"
+                        } else {
+                            val etiqueta = if (estado.cantidadImportados == 1) "movimiento" else "movimientos"
+                            val detalles = buildList {
+                                if (estado.cantidadOmitidosDuplicados > 0) {
+                                    add("${estado.cantidadOmitidosDuplicados} omitidos por duplicado")
+                                }
+                                if (estado.cantidadFilasInvalidas > 0) {
+                                    add("${estado.cantidadFilasInvalidas} filas inválidas")
+                                }
+                            }
+                            if (detalles.isEmpty()) {
+                                "Se importaron ${estado.cantidadImportados} $etiqueta"
+                            } else {
+                                "Se importaron ${estado.cantidadImportados} $etiqueta (${detalles.joinToString(", ")})"
+                            }
+                        }
+                    }
+                }
+                _eventoExportacion.value = EventoExportacionUi(
+                    mensaje = mensaje,
+                    uriArchivo = null,
+                )
+            }.onFailure { error ->
+                _eventoExportacion.value = EventoExportacionUi(
+                    mensaje = error.message ?: "No se pudo importar el archivo Excel",
                 )
             }
         }
@@ -1140,6 +1191,7 @@ class InicioViewModel(
                         catalogoRepository = container.catalogoRepository,
                         sesionLocalRepository = container.sesionLocalRepository,
                         exportadorExcel = container.exportadorExcel,
+                        importadorExcel = container.importadorExcel,
                         borradorVozRepository = container.borradorVozRepository,
                         almacenamientoComprobantes = container.almacenamientoComprobantes,
                         reconocedorOcr = container.reconocedorOcr,

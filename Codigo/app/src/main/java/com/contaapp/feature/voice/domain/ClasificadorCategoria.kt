@@ -27,10 +27,17 @@ class ClasificadorCategoriaLexico : ClasificadorCategoria {
         val tokens = normalizado.split(Regex("[^a-z0-9]+")).filter { it.isNotBlank() }.toSet()
 
         // 1. Coincidencia directa contra nombres de categorías del usuario (incluye personalizadas)
-        val coincidenciaDirecta = candidatas.firstOrNull { categoria ->
-            val nombreNorm = normalizarTexto(categoria.nombre)
-            nombreNorm.length >= 3 && (nombreNorm in tokens || normalizado.contains(nombreNorm))
-        }
+        val coincidenciaDirecta = candidatas
+            .sortedByDescending { it.nombre.length }
+            .firstOrNull { categoria ->
+                val nombreNorm = normalizarTexto(categoria.nombre)
+                if (nombreNorm.length < 3) return@firstOrNull false
+                val patronNombre = nombreNorm
+                    .split(Regex("\\s+"))
+                    .filter { it.isNotBlank() }
+                    .joinToString("\\s+") { Regex.escape(it) }
+                nombreNorm in tokens || Regex("\\b$patronNombre\\b").containsMatchIn(normalizado)
+            }
         if (coincidenciaDirecta != null) {
             return coincidenciaDirecta.id to 0.90f
         }

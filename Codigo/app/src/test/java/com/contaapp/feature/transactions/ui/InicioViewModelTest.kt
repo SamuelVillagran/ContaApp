@@ -964,4 +964,45 @@ class InicioViewModelTest {
         assertEquals(DatosInicialesDb.PERFIL_EMPRESA_ID, form.perfilSeleccionadoId)
         assertEquals(DatosInicialesDb.METODO_TARJETA_ID, form.metodoPagoSeleccionadoId)
     }
+
+    @Test
+    fun `procesarEntradaVoz cambia perfil si existe y lo conserva si no existe`() = runTest {
+        val viewModel = InicioViewModel(
+            transaccionRepository = FakeTransaccionRepository(),
+            catalogoRepository = FakeCatalogoRepository(),
+            sesionLocalRepository = FakeSesionLocalRepository(),
+            fechaActual = { LocalDate.of(2026, 12, 22) },
+            zonaHoraria = ZoneOffset.UTC,
+            ioDispatcher = testDispatcher,
+        )
+
+        viewModel.abrirNuevoMovimiento()
+        viewModel.procesarEntradaVoz("gasté 50 mil en almuerzo en el perfil de empresa")
+        assertEquals(DatosInicialesDb.PERFIL_EMPRESA_ID, viewModel.nuevoMovimientoState.value.perfilSeleccionadoId)
+        assertEquals("Almuerzo", viewModel.nuevoMovimientoState.value.descripcion)
+
+        viewModel.procesarEntradaVoz("gasté 20 mil en café en el perfil inexistente")
+        assertEquals(DatosInicialesDb.PERFIL_EMPRESA_ID, viewModel.nuevoMovimientoState.value.perfilSeleccionadoId)
+        assertEquals("20.000", viewModel.nuevoMovimientoState.value.montoTexto)
+    }
+
+    @Test
+    fun `procesarEntradaVoz selecciona categoria explicita si existe y la conserva si no existe`() = runTest {
+        val viewModel = InicioViewModel(
+            transaccionRepository = FakeTransaccionRepository(),
+            catalogoRepository = FakeCatalogoRepository(),
+            sesionLocalRepository = FakeSesionLocalRepository(),
+            fechaActual = { LocalDate.of(2026, 12, 22) },
+            zonaHoraria = ZoneOffset.UTC,
+            ioDispatcher = testDispatcher,
+        )
+
+        viewModel.abrirNuevoMovimiento()
+        viewModel.procesarEntradaVoz("gasté 50 mil en almuerzo que va en la categoría casa")
+        assertEquals(DatosInicialesDb.CATEGORIA_EGRESO_CASA_ID, viewModel.nuevoMovimientoState.value.categoriaSeleccionadaId)
+        assertEquals("Almuerzo", viewModel.nuevoMovimientoState.value.descripcion)
+
+        viewModel.procesarEntradaVoz("gasté 50 mil en escritorio que va en la categoría viajes")
+        assertEquals(DatosInicialesDb.CATEGORIA_EGRESO_CASA_ID, viewModel.nuevoMovimientoState.value.categoriaSeleccionadaId)
+    }
 }

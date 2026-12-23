@@ -27,6 +27,7 @@ class ExportadorFinanzasExcel(
             }
 
             val categoriasPorId = catalogoRepository.observarTodasCategorias().first().associateBy { it.id }
+            val perfilesActivos = catalogoRepository.observarPerfiles().first().map { it.nombre }
             val perfilesPorId = catalogoRepository.observarTodosPerfiles().first().associateBy { it.id }
             val metodosPorId = catalogoRepository.observarTodosMetodosPago().first().associateBy { it.id }
 
@@ -53,6 +54,7 @@ class ExportadorFinanzasExcel(
                 registros = registros,
                 anioPorDefecto = ahoraLocal.year,
                 zonaHoraria = zonaHoraria,
+                perfiles = perfilesActivos,
             )
             val nombreArchivo = "ContaApp_Finanzas_${FORMATO_ARCHIVO.format(ahoraLocal)}.xlsx"
 

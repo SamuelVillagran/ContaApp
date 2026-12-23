@@ -2,7 +2,9 @@ package com.contaapp.feature.voice.domain
 
 import com.contaapp.core.data.local.DatosInicialesDb
 import com.contaapp.core.domain.model.Categoria
+import com.contaapp.core.domain.model.Perfil
 import com.contaapp.core.domain.model.TipoMovimiento
+import com.contaapp.core.domain.model.TipoPerfil
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -179,5 +181,175 @@ class ParserTextoVozTest {
         assertEquals(TipoMovimiento.INGRESO, compuesto.borrador.tipoSugerido)
         assertEquals(150_000_000L, compuesto.borrador.montoSugeridoCentavos)
         assertEquals("Sueldo", compuesto.descripcionSugerida)
+    }
+
+    @Test
+    fun `detecta perfil explicito con distintas frases incluyendo perfil personalizado multi palabra`() {
+        val miNegocio = Perfil(
+            nombre = "Mi Negocio",
+            tipo = TipoPerfil.EMPRESA,
+            moneda = "COP",
+        )
+        val perfiles = DatosInicialesDb.perfiles + miNegocio
+
+        listOf(
+            "gasté 50 mil en almuerzo en el perfil de empresa" to DatosInicialesDb.PERFIL_EMPRESA_ID,
+            "gasté 50 mil en almuerzo perfil empresa" to DatosInicialesDb.PERFIL_EMPRESA_ID,
+            "gasté 50 mil en almuerzo tipo empresa" to DatosInicialesDb.PERFIL_EMPRESA_ID,
+            "gasté 50 mil en almuerzo para el perfil mi negocio" to miNegocio.id,
+        ).forEach { (frase, perfilEsperadoId) ->
+            val resultado = parser.analizar(
+                transcripcion = frase,
+                categorias = categorias,
+                hoy = hoy,
+                perfiles = perfiles,
+                metodosPago = DatosInicialesDb.metodosPago,
+            )!!
+
+            assertEquals("Falló perfil para: $frase", perfilEsperadoId, resultado.perfilSugeridoId)
+            assertEquals("Falló descripción para: $frase", "Almuerzo", resultado.descripcionSugerida)
+            assertEquals(5_000_000L, resultado.borrador.montoSugeridoCentavos)
+        }
+    }
+
+    @Test
+    fun `ignora perfil inexistente y conserva monto y categoria`() {
+        listOf(
+            "gasté 50 mil en almuerzo en el perfil viajes",
+            "gasté 50 mil en almuerzo perfil inexistente",
+        ).forEach { frase ->
+            val resultado = parser.analizar(
+                transcripcion = frase,
+                categorias = categorias,
+                hoy = hoy,
+                perfiles = DatosInicialesDb.perfiles,
+                metodosPago = DatosInicialesDb.metodosPago,
+            )!!
+
+            assertNull("No debería sugerir perfil para: $frase", resultado.perfilSugeridoId)
+            assertEquals(5_000_000L, resultado.borrador.montoSugeridoCentavos)
+            assertEquals(DatosInicialesDb.CATEGORIA_EGRESO_PERSONAL_ID, resultado.borrador.categoriaSugeridaId)
+        }
+    }
+
+    @Test
+    fun `detecta categoria explicita anulando inferencia lexica y limpiando descripcion`() {
+        val salud = Categoria(
+            nombre = "Salud",
+            tipoPermitido = TipoMovimiento.EGRESO,
+            colorHex = "#A78BFA",
+        )
+        val categoriasConSalud = categorias + salud
+
+        val enCasa = parser.analizar(
+            transcripcion = "gasté 50 mil en almuerzo que va en la categoría casa",
+            categorias = categoriasConSalud,
+            hoy = hoy,
+            perfiles = DatosInicialesDb.perfiles,
+        )!!
+        assertEquals(DatosInicialesDb.CATEGORIA_EGRESO_CASA_ID, enCasa.borrador.categoriaSugeridaId)
+        assertEquals("Almuerzo", enCasa.descripcionSugerida)
+
+        val enEmpresa = parser.analizar(
+            transcripcion = "gasté 50 mil en almuerzo va en la categoría de empresa",
+            categorias = categoriasConSalud,
+            hoy = hoy,
+            perfiles = DatosInicialesDb.perfiles,
+        )!!
+        assertEquals(DatosInicialesDb.CATEGORIA_EGRESO_EMPRESA_ID, enEmpresa.borrador.categoriaSugeridaId)
+        assertEquals("Almuerzo", enEmpresa.descripcionSugerida)
+
+        val enSalud = parser.analizar(
+            transcripcion = "gasté 80 mil en consulta en la categoría salud",
+            categorias = categoriasConSalud,
+            hoy = hoy,
+            perfiles = DatosInicialesDb.perfiles,
+        )!!
+        assertEquals(salud.id, enSalud.borrador.categoriaSugeridaId)
+        assertEquals("Consulta", enSalud.descripcionSugerida)
+        assertEquals(8_000_000L, enSalud.borrador.montoSugeridoCentavos)
+    }
+
+    @Test
+    fun `evita colisiones entre perfiles y categorias con el mismo nombre`() {
+        val soloCategoriaEmpresa = parser.analizar(
+            transcripcion = "gasté 50 mil en almuerzo que va en la categoría de empresa",
+            categorias = categorias,
+            hoy = hoy,
+            perfiles = DatosInicialesDb.perfiles,
+        )!!
+        assertEquals(DatosInicialesDb.CATEGORIA_EGRESO_EMPRESA_ID, soloCategoriaEmpresa.borrador.categoriaSugeridaId)
+        assertNull(soloCategoriaEmpresa.perfilSugeridoId)
+        assertEquals("Almuerzo", soloCategoriaEmpresa.descripcionSugerida)
+
+        val soloPerfilEmpresa = parser.analizar(
+            transcripcion = "gasté 50 mil en escritorio en el perfil empresa",
+            categorias = categorias,
+            hoy = hoy,
+            perfiles = DatosInicialesDb.perfiles,
+        )!!
+        assertEquals(DatosInicialesDb.PERFIL_EMPRESA_ID, soloPerfilEmpresa.perfilSugeridoId)
+        assertNull(soloPerfilEmpresa.borrador.categoriaSugeridaId)
+        assertEquals("Escritorio", soloPerfilEmpresa.descripcionSugerida)
+
+        val ambos = parser.analizar(
+            transcripcion = "gasté 50 mil en almuerzo en el perfil empresa y va en la categoría casa",
+            categorias = categorias,
+            hoy = hoy,
+            perfiles = DatosInicialesDb.perfiles,
+        )!!
+        assertEquals(DatosInicialesDb.PERFIL_EMPRESA_ID, ambos.perfilSugeridoId)
+        assertEquals(DatosInicialesDb.CATEGORIA_EGRESO_CASA_ID, ambos.borrador.categoriaSugeridaId)
+        assertEquals("Almuerzo", ambos.descripcionSugerida)
+    }
+
+    @Test
+    fun `ignora categoria inexistente o de otro tipo de movimiento`() {
+        val perfilViajes = Perfil(
+            nombre = "Viajes",
+            tipo = TipoPerfil.PERSONAL,
+            moneda = "COP",
+        )
+        val categoriaInexistente = parser.analizar(
+            transcripcion = "gasté 50 mil en escritorio que va en la categoría viajes",
+            categorias = categorias,
+            hoy = hoy,
+            perfiles = DatosInicialesDb.perfiles + perfilViajes,
+        )!!
+        assertNull(categoriaInexistente.borrador.categoriaSugeridaId)
+        assertNull(categoriaInexistente.perfilSugeridoId)
+
+        val categoriaInexistenteConDe = parser.analizar(
+            transcripcion = "gasté 50 mil en escritorio que va en la categoría de viajes",
+            categorias = categorias,
+            hoy = hoy,
+            perfiles = DatosInicialesDb.perfiles + perfilViajes,
+        )!!
+        assertNull(categoriaInexistenteConDe.borrador.categoriaSugeridaId)
+        assertNull(categoriaInexistenteConDe.perfilSugeridoId)
+
+        val categoriaOtroTipo = parser.analizar(
+            transcripcion = "gasté 50 mil en escritorio que va en la categoría sueldo",
+            categorias = categorias,
+            hoy = hoy,
+            perfiles = DatosInicialesDb.perfiles,
+        )!!
+        assertNull(categoriaOtroTipo.borrador.categoriaSugeridaId)
+    }
+
+    @Test
+    fun `categoria corta Gas no coincide falsamente dentro de gaste`() {
+        val gas = Categoria(
+            nombre = "Gas",
+            tipoPermitido = TipoMovimiento.EGRESO,
+            colorHex = "#F59E0B",
+        )
+        val resultado = parser.analizar(
+            transcripcion = "gasté 50 mil en uber",
+            categorias = categorias + gas,
+            hoy = hoy,
+        )!!
+
+        assertEquals(DatosInicialesDb.CATEGORIA_EGRESO_PERSONAL_ID, resultado.borrador.categoriaSugeridaId)
     }
 }

@@ -2,6 +2,7 @@ package com.contaapp.core.data.storage
 
 import android.content.ContentValues
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -23,6 +24,7 @@ interface AlmacenamientoExportacion {
         mimeType: String,
         contenido: ByteArray,
     ): Result<ArchivoExportado>
+    fun leerArchivoImportado(uri: String): Result<ByteArray>
 }
 
 class AlmacenamientoExportacionAndroid(
@@ -107,6 +109,16 @@ class AlmacenamientoExportacionAndroid(
                 ).toString(),
             )
         }
+    }
+
+    override fun leerArchivoImportado(uri: String): Result<ByteArray> = runCatching {
+        require(uri.isNotBlank()) {
+            "La ubicación del archivo seleccionado no es válida"
+        }
+        val uriParseada = Uri.parse(uri)
+        context.contentResolver.openInputStream(uriParseada)?.use { entrada ->
+            entrada.readBytes()
+        } ?: throw IOException("No se pudo abrir el archivo seleccionado")
     }
 
     private fun obtenerCarpetaLegada(): File {

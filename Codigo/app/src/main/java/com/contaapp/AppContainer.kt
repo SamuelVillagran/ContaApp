@@ -2,6 +2,7 @@ package com.contaapp
 
 import android.content.Context
 import com.contaapp.core.data.export.ExportadorFinanzasExcel
+import com.contaapp.core.data.export.ImportadorFinanzasExcel
 import com.contaapp.core.data.local.ContaAppDatabase
 import com.contaapp.core.data.local.PreferenciasSesionLocal
 import com.contaapp.core.data.storage.AlmacenamientoComprobantes
@@ -11,6 +12,7 @@ import com.contaapp.core.data.storage.AlmacenamientoExportacionAndroid
 import com.contaapp.core.domain.repository.BorradorVozRepository
 import com.contaapp.core.domain.repository.CatalogoRepository
 import com.contaapp.core.domain.repository.ExportadorExcel
+import com.contaapp.core.domain.repository.ImportadorExcel
 import com.contaapp.core.domain.repository.MetaAhorroRepository
 import com.contaapp.core.domain.repository.PresupuestoRepository
 import com.contaapp.core.domain.repository.SesionLocalRepository
@@ -74,6 +76,14 @@ class AppContainer(context: Context) {
 
     val exportadorExcel: ExportadorExcel by lazy {
         ExportadorFinanzasExcel(
+            transaccionRepository = transaccionRepository,
+            catalogoRepository = catalogoRepository,
+            almacenamientoExportacion = almacenamientoExportacion,
+        )
+    }
+
+    val importadorExcel: ImportadorExcel by lazy {
+        ImportadorFinanzasExcel(
             transaccionRepository = transaccionRepository,
             catalogoRepository = catalogoRepository,
             almacenamientoExportacion = almacenamientoExportacion,

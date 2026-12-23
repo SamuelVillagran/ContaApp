@@ -59,6 +59,7 @@ fun ContenidoMenuLateral(
     destinoActual: DestinoMenu,
     onSeleccionarDestino: (DestinoMenu) -> Unit,
     onExportarExcel: () -> Unit,
+    onImportarExcel: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     ModalDrawerSheet(
@@ -150,6 +151,15 @@ fun ContenidoMenuLateral(
                     seleccionado = false,
                     onClick = onExportarExcel,
                     icono = { color, mod -> IconoExcel(color = color, modifier = mod) },
+                )
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                ItemMenuLateral(
+                    etiqueta = "Importar desde Excel",
+                    seleccionado = false,
+                    onClick = onImportarExcel,
+                    icono = { color, mod -> IconoImportarExcel(color = color, modifier = mod) },
                 )
             }
 
@@ -365,5 +375,42 @@ internal fun IconoExcel(
             strokeWidth = stroke.width,
             cap = StrokeCap.Round,
         )
+    }
+}
+
+@Composable
+internal fun IconoImportarExcel(
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+        val hoja = Path().apply {
+            moveTo(w * 0.20f, h * 0.12f)
+            lineTo(w * 0.60f, h * 0.12f)
+            lineTo(w * 0.80f, h * 0.32f)
+            lineTo(w * 0.80f, h * 0.88f)
+            lineTo(w * 0.20f, h * 0.88f)
+            close()
+        }
+        drawPath(path = hoja, color = color, style = stroke)
+
+        // Flecha hacia abajo indicando importación al archivo local
+        drawLine(
+            color = color,
+            start = Offset(w * 0.50f, h * 0.40f),
+            end = Offset(w * 0.50f, h * 0.74f),
+            strokeWidth = stroke.width,
+            cap = StrokeCap.Round,
+        )
+        val punta = Path().apply {
+            moveTo(w * 0.36f, h * 0.60f)
+            lineTo(w * 0.50f, h * 0.74f)
+            lineTo(w * 0.64f, h * 0.60f)
+        }
+        drawPath(path = punta, color = color, style = stroke)
     }
 }

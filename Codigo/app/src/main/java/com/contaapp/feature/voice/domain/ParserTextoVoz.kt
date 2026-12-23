@@ -24,36 +24,75 @@ class ParserTextoVoz(
         val original = transcripcion.trim()
         if (original.isEmpty()) return null
 
-        val normalizado = normalizarConAcentosPreservados(original).first
+        val (normalizado, mapaIndices) = normalizarConAcentosPreservados(original)
         val fechaMatch = detectarFecha(normalizado, hoy)
         val tipo = detectarTipo(normalizado)
         val montoMatch = extraerMonto(original, normalizado, fechaMatch?.rangoEnNormalizado)
-        val metodoMatch = detectarMetodoPago(normalizado, metodosPago)
-        val perfilMatch = detectarPerfil(normalizado, perfiles)
+        val categoriaExplicitaMatch = detectarCategoriaExplicita(normalizado, categorias, tipo)
+        val perfilExplicitoMatch = detectarPerfilExplicito(
+            normalizado = normalizado,
+            perfiles = perfiles,
+            rangosExcluidos = listOfNotNull(
+                categoriaExplicitaMatch?.rangoEnNormalizado,
+                fechaMatch?.rangoEnNormalizado,
+            ),
+        )
+        val metodoMatch = detectarMetodoPago(
+            normalizado = normalizado,
+            metodosPago = metodosPago,
+            rangosExcluidos = listOfNotNull(
+                categoriaExplicitaMatch?.rangoEnNormalizado,
+                perfilExplicitoMatch?.rangoEnNormalizado,
+                fechaMatch?.rangoEnNormalizado,
+            ),
+        )
+        val perfilMatch = perfilExplicitoMatch ?: detectarPerfilImplicito(
+            normalizado = normalizado,
+            perfiles = perfiles,
+            rangosExcluidos = listOfNotNull(
+                categoriaExplicitaMatch?.rangoEnNormalizado,
+                metodoMatch?.rangoEnNormalizado,
+                fechaMatch?.rangoEnNormalizado,
+            ),
+        )
 
         val descripcion = limpiarDescripcion(
             original = original,
+            mapaIndices = mapaIndices,
             montoMatch = montoMatch,
             fechaRango = fechaMatch?.rangoEnNormalizado,
             metodoRango = metodoMatch?.rangoEnNormalizado,
             perfilRango = perfilMatch?.rangoEnNormalizado,
+            categoriaRango = categoriaExplicitaMatch?.rangoEnNormalizado,
         )
 
-        // Clasificar primero sobre la descripción limpia para que el nombre del perfil
-        // (ej. "en empresa") no secuestre la categoría real del movimiento (ej. "almuerzo").
-        val clasificacionDescripcion = clasificador.clasificar(
-            texto = descripcion,
-            tipo = tipo,
-            categorias = categorias,
-        )
-        val (categoriaId, confianzaCategoria) = if (clasificacionDescripcion.first != null) {
-            clasificacionDescripcion
+        // Priorizar categoría explícita dicha por el usuario; de lo contrario, clasificar
+        // primero sobre la descripción limpia y luego sobre el texto sin menciones a perfil/método.
+        val (categoriaId, confianzaCategoria) = if (categoriaExplicitaMatch != null) {
+            categoriaExplicitaMatch.id to 0.95f
         } else {
-            clasificador.clasificar(
-                texto = original,
+            val clasificacionDescripcion = clasificador.clasificar(
+                texto = descripcion,
                 tipo = tipo,
                 categorias = categorias,
             )
+            if (clasificacionDescripcion.first != null) {
+                clasificacionDescripcion
+            } else {
+                val textoSinContextoEntidades = construirTextoSinRangosNormalizados(
+                    original = original,
+                    mapaIndices = mapaIndices,
+                    rangosNorm = listOfNotNull(
+                        perfilMatch?.rangoEnNormalizado,
+                        metodoMatch?.rangoEnNormalizado,
+                    ),
+                )
+                clasificador.clasificar(
+                    texto = textoSinContextoEntidades,
+                    tipo = tipo,
+                    categorias = categorias,
+                )
+            }
         }
 
         val confianza = buildConfianza(
@@ -106,9 +145,34 @@ class ParserTextoVoz(
         return null
     }
 
+    private fun detectarCategoriaExplicita(
+        normalizado: String,
+        categorias: List<Categoria>,
+        tipo: TipoMovimiento,
+    ): MatchEntidad? {
+        val ordenadas = categorias
+            .filter { it.tipoPermitido == tipo }
+            .sortedByDescending { it.nombre.length }
+        if (ordenadas.isEmpty()) return null
+
+        for (categoria in ordenadas) {
+            val nombreNorm = ClasificadorCategoriaLexico.normalizarTexto(categoria.nombre)
+            if (nombreNorm.length < 2) continue
+            val patronNombre = construirPatronNombre(nombreNorm)
+            val regex = Regex(
+                "(?:\\by\\s+)?(?:\\b(?:(?:que\\s+)?va|pon(?:lo|la)?|anota(?:lo|la)?|mete(?:lo|la)?|guarda(?:lo|la)?|deja(?:lo|la)?|agrega(?:lo|la)?|registra(?:lo|la)?)\\s+)?(?:\\b(?:en|para|a|de|del|por)\\s+)?(?:\\b(?:la|mi|esta|esa)\\s+)?\\bcategoria\\b(?:\\s*[:,]\\s*|\\s+)(?:(?:es|de(?:\\s+(?:la|el|los|las))?|del|llamada|que\\s+se\\s+llama)\\s+)?$patronNombre\\b",
+            )
+            regex.find(normalizado)?.let { match ->
+                return MatchEntidad(categoria.id, match.range)
+            }
+        }
+        return null
+    }
+
     private fun detectarMetodoPago(
         normalizado: String,
         metodosPago: List<MetodoPago>,
+        rangosExcluidos: List<IntRange> = emptyList(),
     ): MatchEntidad? {
         if (metodosPago.isEmpty()) return null
 
@@ -116,16 +180,21 @@ class ParserTextoVoz(
         for (metodo in ordenados) {
             val nombreNorm = ClasificadorCategoriaLexico.normalizarTexto(metodo.nombre)
             if (nombreNorm.length < 3) continue
+            val patronNombre = construirPatronNombre(nombreNorm)
             val regex = Regex(
-                "(?:\\b(?:con|en|por|via|mediante|usando)\\s+(?:la\\s+|el\\s+)?)?\\b${Regex.escape(nombreNorm)}\\b",
+                "(?:\\b(?:con|en|por|via|mediante|usando)\\s+(?:la\\s+|el\\s+)?)?\\b$patronNombre\\b",
             )
-            regex.find(normalizado)?.let { match ->
-                return MatchEntidad(metodo.id, match.range)
-            }
+            regex.findAll(normalizado)
+                .firstOrNull { !estaEnRangoExcluido(it.range, rangosExcluidos) }
+                ?.let { match ->
+                    return MatchEntidad(metodo.id, match.range)
+                }
         }
 
         for ((patron, palabraClaveMetodo) in SINONIMOS_METODO_PAGO) {
-            val match = patron.find(normalizado) ?: continue
+            val match = patron.findAll(normalizado)
+                .firstOrNull { !estaEnRangoExcluido(it.range, rangosExcluidos) }
+                ?: continue
             val metodo = ordenados.firstOrNull {
                 ClasificadorCategoriaLexico.normalizarTexto(it.nombre).contains(palabraClaveMetodo)
             }
@@ -136,9 +205,37 @@ class ParserTextoVoz(
         return null
     }
 
-    private fun detectarPerfil(
+    private fun detectarPerfilExplicito(
         normalizado: String,
         perfiles: List<Perfil>,
+        rangosExcluidos: List<IntRange>,
+    ): MatchEntidad? {
+        if (perfiles.isEmpty()) return null
+
+        val ordenados = perfiles.sortedByDescending { it.nombre.length }
+        for (perfil in ordenados) {
+            val nombreNorm = ClasificadorCategoriaLexico.normalizarTexto(perfil.nombre)
+            if (nombreNorm.length < 2) continue
+            val patronNombre = construirPatronNombre(nombreNorm)
+            val regex = Regex(
+                "(?:\\by\\s+)?(?:\\b(?:(?:que\\s+)?va|pon(?:lo|la)?|anota(?:lo|la)?|mete(?:lo|la)?|guarda(?:lo|la)?|deja(?:lo|la)?|agrega(?:lo|la)?|registra(?:lo|la)?)\\s+)?(?:\\b(?:en|para|al|a|de|del|con|por)\\s+)?(?:\\b(?:el|la|mi|este|ese)\\s+)?\\b(?:perfil(?:\\s+tipo)?|cuenta|tipo(?:\\s+de\\s+perfil)?)\\b(?:\\s*[:,]\\s*|\\s+)(?:(?:es|de(?:\\s+(?:la|el|los|las))?|del|llamad[oa]|que\\s+se\\s+llama)\\s+)?$patronNombre\\b",
+            )
+            regex.findAll(normalizado)
+                .firstOrNull { match ->
+                    !estaEnRangoExcluido(match.range, rangosExcluidos) &&
+                        !precedidoPorCueCategoria(normalizado, match.range.first)
+                }
+                ?.let { match ->
+                    return MatchEntidad(perfil.id, match.range)
+                }
+        }
+        return null
+    }
+
+    private fun detectarPerfilImplicito(
+        normalizado: String,
+        perfiles: List<Perfil>,
+        rangosExcluidos: List<IntRange>,
     ): MatchEntidad? {
         if (perfiles.isEmpty()) return null
 
@@ -146,14 +243,43 @@ class ParserTextoVoz(
         for (perfil in ordenados) {
             val nombreNorm = ClasificadorCategoriaLexico.normalizarTexto(perfil.nombre)
             if (nombreNorm.length < 3) continue
+            val patronNombre = construirPatronNombre(nombreNorm)
             val regex = Regex(
-                "\\b(?:en|para|de|del|perfil|cuenta)\\s+(?:el\\s+perfil\\s+|la\\s+cuenta\\s+|la\\s+|el\\s+)?${Regex.escape(nombreNorm)}\\b",
+                "(?:\\by\\s+)?\\b(?:en|para|de|del|al|a)\\s+(?:(?:la|el|mi)\\s+)?$patronNombre\\b",
             )
-            regex.find(normalizado)?.let { match ->
-                return MatchEntidad(perfil.id, match.range)
-            }
+            regex.findAll(normalizado)
+                .firstOrNull { match ->
+                    !estaEnRangoExcluido(match.range, rangosExcluidos) &&
+                        !precedidoPorCueCategoria(normalizado, match.range.first)
+                }
+                ?.let { match ->
+                    return MatchEntidad(perfil.id, match.range)
+                }
         }
         return null
+    }
+
+    private fun estaEnRangoExcluido(rango: IntRange, excluidos: List<IntRange>): Boolean =
+        excluidos.any { seSolapan(rango, it) }
+
+    private fun precedidoPorCueCategoria(normalizado: String, inicioMatch: Int): Boolean {
+        val prefijo = normalizado.substring(0, inicioMatch.coerceIn(0, normalizado.length)).trimEnd()
+        return REGEX_CUE_CATEGORIA_ANTERIOR.containsMatchIn(prefijo)
+    }
+
+    private fun construirPatronNombre(nombreNorm: String): String =
+        nombreNorm
+            .split(Regex("\\s+"))
+            .filter { it.isNotBlank() }
+            .joinToString("\\s+") { Regex.escape(it) }
+
+    private fun construirTextoSinRangosNormalizados(
+        original: String,
+        mapaIndices: List<Int>,
+        rangosNorm: List<IntRange>,
+    ): String {
+        val rangosOrig = rangosNorm.mapNotNull { mapearRangoAOriginal(it, mapaIndices, original.length) }
+        return removerRangos(original, rangosOrig)
     }
 
     private fun extraerMonto(
@@ -354,42 +480,44 @@ class ParserTextoVoz(
 
     private fun limpiarDescripcion(
         original: String,
+        mapaIndices: List<Int>,
         montoMatch: MatchMonto?,
         fechaRango: IntRange?,
         metodoRango: IntRange?,
         perfilRango: IntRange?,
+        categoriaRango: IntRange?,
     ): String {
-        val (normalizado, mapaIndices) = normalizarConAcentosPreservados(original)
-
-        val rangosARemover = mutableListOf<IntRange>()
-        montoMatch?.rangoOriginal?.let { rangosARemover.add(it) }
+        val rangosBasicos = mutableListOf<IntRange>()
+        montoMatch?.rangoOriginal?.let { rangosBasicos.add(it) }
         montoMatch?.rangoNormalizado?.let { mapearRangoAOriginal(it, mapaIndices, original.length) }
-            ?.let { rangosARemover.add(it) }
+            ?.let { rangosBasicos.add(it) }
         fechaRango?.let { mapearRangoAOriginal(it, mapaIndices, original.length) }
-            ?.let { rangosARemover.add(it) }
+            ?.let { rangosBasicos.add(it) }
         metodoRango?.let { mapearRangoAOriginal(it, mapaIndices, original.length) }
-            ?.let { rangosARemover.add(it) }
+            ?.let { rangosBasicos.add(it) }
 
-        val sinBasicos = removerRangos(original, rangosARemover)
-        val limpioSinBasicos = postProcesarTextoDescripcion(sinBasicos)
+        val rangoPerfilOrig = perfilRango?.let { mapearRangoAOriginal(it, mapaIndices, original.length) }
+        val rangoCategoriaOrig = categoriaRango?.let { mapearRangoAOriginal(it, mapaIndices, original.length) }
 
-        // Solo quitar la mención al perfil si aún queda descripción útil (ej. "almuerzo en empresa" -> "Almuerzo")
-        val resultado = if (perfilRango != null) {
-            val rangoPerfilOrig = mapearRangoAOriginal(perfilRango, mapaIndices, original.length)
-            if (rangoPerfilOrig != null) {
-                val candidato = postProcesarTextoDescripcion(
-                    removerRangos(original, rangosARemover + listOf(rangoPerfilOrig)),
-                )
-                if (candidato.any { it.isLetter() }) candidato else limpioSinBasicos
-            } else {
-                limpioSinBasicos
-            }
-        } else {
-            limpioSinBasicos
+        val combinaciones = mutableListOf<List<IntRange>>()
+        if (rangoPerfilOrig != null && rangoCategoriaOrig != null) {
+            combinaciones.add(rangosBasicos + listOf(rangoPerfilOrig, rangoCategoriaOrig))
         }
+        if (rangoCategoriaOrig != null) {
+            combinaciones.add(rangosBasicos + listOf(rangoCategoriaOrig))
+        }
+        if (rangoPerfilOrig != null) {
+            combinaciones.add(rangosBasicos + listOf(rangoPerfilOrig))
+        }
+        combinaciones.add(rangosBasicos)
 
-        val final = if (resultado.any { it.isLetter() }) resultado else original
-        return final.replaceFirstChar { it.uppercase() }
+        val resultado = combinaciones
+            .asSequence()
+            .map { rangos -> postProcesarTextoDescripcion(removerRangos(original, rangos)) }
+            .firstOrNull { it.any { c -> c.isLetter() } }
+            ?: original
+
+        return resultado.replaceFirstChar { it.uppercase() }
     }
 
     private fun postProcesarTextoDescripcion(texto: String): String {
@@ -575,8 +703,11 @@ class ParserTextoVoz(
             "^(?:en\\s+el|en\\s+la|en\\s+los|en\\s+las|en|de\\s+la|de\\s+los|del|de|por\\s+el|por\\s+la|por|para\\s+el|para\\s+la|para|con\\s+el|con\\s+la|con|a\\s+la|al|a|un|una|unos|unas|el|la|los|las)\\b\\s*",
             RegexOption.IGNORE_CASE,
         )
+        private val REGEX_CUE_CATEGORIA_ANTERIOR = Regex(
+            "\\bcategoria\\b(?:\\s*[:,]?\\s*(?:es|llamada|que\\s+se\\s+llama))?$",
+        )
         private val REGEX_PREP_FINAL = Regex(
-            "\\s+\\b(?:en|de|del|por|para|con|a|al|el|la|un|una)$",
+            "\\s+\\b(?:en|de|del|por|para|con|a|al|el|la|un|una|y|que)$",
             RegexOption.IGNORE_CASE,
         )
 

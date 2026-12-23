@@ -307,6 +307,14 @@ private fun ContaAppRoot() {
         }
     }
 
+    val launcherImportarExcel = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            inicioViewModel.importarDesdeExcel(uri.toString())
+        }
+    }
+
     val abrirMenu: () -> Unit = { scope.launch { drawerState.open() } }
     val abrirConfiguracion: () -> Unit = { destinoActual = DestinoMenu.CONFIGURACION }
 
@@ -356,6 +364,15 @@ private fun ContaAppRoot() {
                 onExportarExcel = {
                     scope.launch { drawerState.close() }
                     inicioViewModel.exportarAExcel()
+                },
+                onImportarExcel = {
+                    scope.launch { drawerState.close() }
+                    launcherImportarExcel.launch(
+                        arrayOf(
+                            GeneradorExcelXlsx.MIME_TYPE_XLSX,
+                            "application/octet-stream",
+                        ),
+                    )
                 },
             )
         },
