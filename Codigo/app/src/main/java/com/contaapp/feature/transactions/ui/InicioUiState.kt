@@ -41,6 +41,7 @@ data class TransaccionItemUi(
     val montoCentavos: Long,
     val tipo: TipoMovimiento,
     val colorHex: String,
+    val moneda: String = "COP",
 ) {
     init {
         require(descripcion.isNotBlank()) {

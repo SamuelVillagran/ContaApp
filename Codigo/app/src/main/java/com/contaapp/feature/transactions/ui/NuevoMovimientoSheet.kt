@@ -80,6 +80,7 @@ import com.contaapp.core.ui.theme.AcentoTealBorde
 import com.contaapp.core.ui.theme.AcentoTealClaro
 import com.contaapp.core.ui.theme.BordeSutil
 import com.contaapp.core.ui.theme.ColorEgreso
+import com.contaapp.core.ui.theme.ColorTransferencia
 import com.contaapp.core.ui.theme.ContaAppTheme
 import com.contaapp.core.ui.theme.SuperficieOscura
 import com.contaapp.core.ui.theme.SuperficieTarjetaItem
@@ -228,6 +229,7 @@ fun NuevoMovimientoContenido(
 
         CampoMontoGrande(
             montoTexto = state.montoTexto,
+            moneda = state.moneda,
             onCambiarMonto = onCambiarMonto,
         )
 
@@ -893,6 +895,7 @@ private fun DialogoNuevaCategoria(
 @Composable
 private fun CampoMontoGrande(
     montoTexto: String,
+    moneda: String,
     onCambiarMonto: (String) -> Unit,
 ) {
     Row(
@@ -901,9 +904,9 @@ private fun CampoMontoGrande(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = "$",
+            text = simboloMoneda(moneda),
             color = TextoPrimario,
-            fontSize = 32.sp,
+            fontSize = 30.sp,
             fontWeight = FontWeight.Bold,
         )
         Spacer(modifier = Modifier.width(8.dp))
@@ -968,6 +971,14 @@ private fun SelectorTipoMovimiento(
                 onClick = { onCambiarTipo(TipoMovimiento.INGRESO) },
                 modifier = Modifier.weight(1f),
             )
+            BotonTipoSegmento(
+                etiqueta = "Transferencia",
+                seleccionado = tipoSeleccionado == TipoMovimiento.TRANSFERENCIA,
+                colorSeleccionado = ColorTransferencia,
+                colorBordeSeleccionado = ColorTransferencia,
+                onClick = { onCambiarTipo(TipoMovimiento.TRANSFERENCIA) },
+                modifier = Modifier.weight(1.25f),
+            )
         }
     }
 }
@@ -990,14 +1001,16 @@ private fun BotonTipoSegmento(
             .clickable(onClick = onClick),
     ) {
         Box(
-            modifier = Modifier.padding(vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = etiqueta,
                 color = if (seleccionado) TextoPrimario else TextoSecundario,
-                fontSize = 14.sp,
+                fontSize = 13.sp,
                 fontWeight = if (seleccionado) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }

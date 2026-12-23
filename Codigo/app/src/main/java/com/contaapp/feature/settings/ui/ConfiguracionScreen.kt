@@ -62,6 +62,7 @@ import com.contaapp.core.ui.theme.AcentoTealBorde
 import com.contaapp.core.ui.theme.AcentoTealClaro
 import com.contaapp.core.ui.theme.BordeSutil
 import com.contaapp.core.ui.theme.ColorEgreso
+import com.contaapp.core.ui.theme.ColorTransferencia
 import com.contaapp.core.ui.theme.ContaAppTheme
 import com.contaapp.core.ui.theme.FondoOscuro
 import com.contaapp.core.ui.theme.SuperficieOscura
@@ -124,10 +125,10 @@ fun ConfiguracionScreen(
     var confirmacion by remember { mutableStateOf<ConfirmacionEliminacion?>(null) }
     var confirmarDesvincularGoogle by remember { mutableStateOf(false) }
 
-    val categoriasMostradas = if (tipoCategoriasTab == TipoMovimiento.EGRESO) {
-        state.categoriasGasto
-    } else {
-        state.categoriasIngreso
+    val categoriasMostradas = when (tipoCategoriasTab) {
+        TipoMovimiento.EGRESO -> state.categoriasGasto
+        TipoMovimiento.INGRESO -> state.categoriasIngreso
+        TipoMovimiento.TRANSFERENCIA -> state.categoriasTransferencia
     }
 
     Scaffold(
@@ -308,6 +309,13 @@ fun ConfiguracionScreen(
                                 seleccionado = tipoCategoriasTab == TipoMovimiento.INGRESO,
                                 colorActivo = AcentoTeal,
                                 onClick = { tipoCategoriasTab = TipoMovimiento.INGRESO },
+                                modifier = Modifier.weight(1f),
+                            )
+                            ToggleTabConfig(
+                                etiqueta = "Transfer.",
+                                seleccionado = tipoCategoriasTab == TipoMovimiento.TRANSFERENCIA,
+                                colorActivo = ColorTransferencia,
+                                onClick = { tipoCategoriasTab = TipoMovimiento.TRANSFERENCIA },
                                 modifier = Modifier.weight(1f),
                             )
                         }

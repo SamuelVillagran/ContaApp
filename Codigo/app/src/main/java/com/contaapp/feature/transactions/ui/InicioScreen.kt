@@ -54,6 +54,7 @@ import com.contaapp.core.ui.theme.AcentoTealClaro
 import com.contaapp.core.ui.theme.BordeSutil
 import com.contaapp.core.ui.theme.ColorEgreso
 import com.contaapp.core.ui.theme.ColorIngreso
+import com.contaapp.core.ui.theme.ColorTransferencia
 import com.contaapp.core.ui.theme.ContaAppTheme
 import com.contaapp.core.ui.theme.FondoOscuro
 import com.contaapp.core.ui.theme.SuperficieOscura
@@ -118,6 +119,7 @@ fun InicioScreen(
 
             TarjetaSaldoConDona(
                 saldoDisponibleCentavos = state.saldoDisponibleCentavos,
+                moneda = state.moneda,
                 distribucion = state.distribucion,
                 modifier = Modifier.padding(horizontal = 20.dp),
             )
@@ -199,6 +201,7 @@ private fun EncabezadoMes(
 @Composable
 private fun TarjetaSaldoConDona(
     saldoDisponibleCentavos: Long,
+    moneda: String,
     distribucion: List<DistribucionUi>,
     modifier: Modifier = Modifier,
 ) {
@@ -223,7 +226,7 @@ private fun TarjetaSaldoConDona(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = formatearMontoCentavos(saldoDisponibleCentavos),
+                        text = formatearMontoCentavos(saldoDisponibleCentavos, moneda = moneda),
                         color = TextoPrimario,
                         fontSize = 30.sp,
                         fontWeight = FontWeight.Bold,
@@ -439,10 +442,10 @@ private fun ItemTransaccion(
         TipoMovimiento.INGRESO -> Icons.Rounded.KeyboardArrowUp
         TipoMovimiento.TRANSFERENCIA -> Icons.Rounded.Refresh
     }
-    val colorMonto = if (item.tipo == TipoMovimiento.INGRESO) {
-        ColorIngreso
-    } else {
-        TextoPrimario
+    val colorMonto = when (item.tipo) {
+        TipoMovimiento.INGRESO -> ColorIngreso
+        TipoMovimiento.TRANSFERENCIA -> ColorTransferencia
+        TipoMovimiento.EGRESO -> TextoPrimario
     }
 
     Surface(
@@ -490,7 +493,7 @@ private fun ItemTransaccion(
             Spacer(modifier = Modifier.width(12.dp))
 
             Text(
-                text = formatearMontoCentavos(item.montoCentavos, item.tipo),
+                text = formatearMontoCentavos(item.montoCentavos, item.tipo, item.moneda),
                 color = colorMonto,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,

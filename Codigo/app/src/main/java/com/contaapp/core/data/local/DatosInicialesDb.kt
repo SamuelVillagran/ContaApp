@@ -26,6 +26,9 @@ object DatosInicialesDb {
     val CATEGORIA_INGRESO_EMPRESA_ID: UUID = UUID.fromString("00000000-0000-4000-8000-000000000303")
     val CATEGORIA_INGRESO_OTROS_ID: UUID = UUID.fromString("00000000-0000-4000-8000-000000000304")
 
+    val CATEGORIA_TRANSFERENCIA_CUENTAS_ID: UUID = UUID.fromString("00000000-0000-4000-8000-000000000401")
+    val CATEGORIA_TRANSFERENCIA_AHORRO_ID: UUID = UUID.fromString("00000000-0000-4000-8000-000000000402")
+
     val perfiles: List<Perfil> = listOf(
         Perfil(
             id = PERFIL_PERSONAL_ID,
@@ -95,6 +98,18 @@ object DatosInicialesDb {
             nombre = "Otros ingresos",
             tipoPermitido = TipoMovimiento.INGRESO,
             colorHex = "#38BDF8",
+        ),
+        Categoria(
+            id = CATEGORIA_TRANSFERENCIA_CUENTAS_ID,
+            nombre = "Entre cuentas",
+            tipoPermitido = TipoMovimiento.TRANSFERENCIA,
+            colorHex = "#38BDF8",
+        ),
+        Categoria(
+            id = CATEGORIA_TRANSFERENCIA_AHORRO_ID,
+            nombre = "A ahorro",
+            tipoPermitido = TipoMovimiento.TRANSFERENCIA,
+            colorHex = "#34D399",
         ),
     )
 }

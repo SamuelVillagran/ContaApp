@@ -28,4 +28,5 @@ data class GraficasUiState(
     val tasaAhorroPorcentaje: Int = 0,
     val evolucionMensual: List<PuntoMensualGraficaUi> = emptyList(),
     val desgloseCategorias: List<CategoriaGraficaUi> = emptyList(),
+    val moneda: String = "COP",
 )

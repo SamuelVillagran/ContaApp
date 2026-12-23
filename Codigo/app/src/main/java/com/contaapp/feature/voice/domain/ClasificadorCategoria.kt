@@ -76,6 +76,8 @@ class ClasificadorCategoriaLexico : ClasificadorCategoria {
                 "gasolina", "parqueadero", "peaje", "ropa", "zapatos", "cine", "gimnasio",
                 "farmacia", "drogueria", "salud", "medico", "cita", "peluqueria",
                 "suscripcion", "netflix", "spotify", "recarga", "domicilio", "rappi",
+                "loteria", "chance", "baloto", "juegos", "entretenimiento", "bar",
+                "cerveza", "regalo", "regalos", "pelicula",
             ),
             "empresa" to listOf(
                 "servidor", "nube", "aws", "cloud", "hosting", "dominio", "oficina",
@@ -94,6 +96,14 @@ class ClasificadorCategoriaLexico : ClasificadorCategoria {
             "otros ingresos" to listOf(
                 "venta", "vendi", "devolucion", "reembolso", "premio", "regalo",
                 "bono", "comision", "propina", "dividendo", "intereses", "abono",
+            ),
+            "entre cuentas" to listOf(
+                "entre cuentas", "otra cuenta", "mi cuenta", "nequi", "bancolombia",
+                "daviplata", "banco", "traslado", "cuenta",
+            ),
+            "a ahorro" to listOf(
+                "ahorro", "ahorrar", "bolsillo", "alcancia", "meta", "cdt",
+                "fondo", "reserva",
             ),
         )
 

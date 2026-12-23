@@ -2,6 +2,7 @@ package com.contaapp.feature.budgets.ui
 
 import com.contaapp.core.data.local.DatosInicialesDb
 import com.contaapp.core.domain.model.Categoria
+import com.contaapp.core.domain.model.MetaAhorro
 import com.contaapp.core.domain.model.MetodoPago
 import com.contaapp.core.domain.model.Perfil
 import com.contaapp.core.domain.model.Presupuesto
@@ -9,6 +10,7 @@ import com.contaapp.core.domain.model.TipoMovimiento
 import com.contaapp.core.domain.model.Transaccion
 import com.contaapp.core.domain.repository.CatalogoRepository
 import com.contaapp.core.domain.repository.EstadoSesionLocal
+import com.contaapp.core.domain.repository.MetaAhorroRepository
 import com.contaapp.core.domain.repository.PresupuestoRepository
 import com.contaapp.core.domain.repository.SesionLocalRepository
 import com.contaapp.core.domain.repository.TransaccionRepository
@@ -97,6 +99,17 @@ class PresupuestosViewModelTest {
         override fun registrarSincronizacion(timestampMs: Long) = Unit
     }
 
+    private class FakeMetaAhorroRepository : MetaAhorroRepository {
+        val datos = MutableStateFlow<List<MetaAhorro>>(emptyList())
+        override fun observarActivas(): Flow<List<MetaAhorro>> = datos
+        override suspend fun guardar(meta: MetaAhorro) {
+            datos.value = (datos.value.filterNot { it.id == meta.id } + meta).sortedBy { it.nombre }
+        }
+        override suspend fun eliminar(id: UUID) {
+            datos.value = datos.value.filterNot { it.id == id }
+        }
+    }
+
     @Before
     fun setup() {
         Dispatchers.setMain(testDispatcher)
@@ -176,5 +189,55 @@ class PresupuestosViewModelTest {
         assertEquals(12, vm.presupuestosState.value.mes)
         vm.eliminarPresupuesto(item.id)
         assertTrue(vm.presupuestosState.value.presupuestos.isEmpty())
+    }
+
+    @Test
+    fun `gestiona metas de ahorro con aportes, retiros, filtro de perfil y moneda`() = runTest {
+        val metaRepo = FakeMetaAhorroRepository()
+        val sesion = FakeSesionLocalRepository()
+        val vm = PresupuestosViewModel(
+            presupuestoRepository = FakePresupuestoRepository(),
+            transaccionRepository = FakeTransaccionRepository(),
+            catalogoRepository = FakeCatalogoRepository(),
+            sesionLocalRepository = sesion,
+            fechaActual = { LocalDate.of(2026, 12, 22) },
+            metaAhorroRepository = metaRepo,
+        )
+
+        vm.seleccionarTab(TabAhorroMetas.METAS)
+        assertEquals(TabAhorroMetas.METAS, vm.presupuestosState.value.tabActiva)
+
+        vm.abrirNuevaMeta()
+        vm.guardarMeta(
+            nombre = "Fondo emergencia",
+            perfilId = DatosInicialesDb.PERFIL_PERSONAL_ID,
+            objetivoTexto = "1.000.000",
+            ahorradoTexto = "200.000",
+            colorHex = "#34D399",
+        )
+
+        val creada = vm.presupuestosState.value.metas.single()
+        assertEquals("Fondo emergencia", creada.nombre)
+        assertEquals(20, creada.porcentaje)
+        assertEquals("COP", creada.moneda)
+        assertFalse(creada.completada)
+
+        // Aporte que completa la meta
+        vm.registrarAporteMeta(creada.id, "800.000", esRetiro = false)
+        assertTrue(vm.presupuestosState.value.metas.single().completada)
+        assertEquals(100_000_000L, vm.presupuestosState.value.totalAhorradoMetasCentavos)
+
+        // Retiro parcial
+        vm.registrarAporteMeta(creada.id, "300.000", esRetiro = true)
+        assertEquals(70_000_000L, vm.presupuestosState.value.metas.single().montoAhorradoCentavos)
+
+        // Filtro por otro perfil oculta la meta
+        vm.seleccionarFiltroPerfil(DatosInicialesDb.PERFIL_EMPRESA_ID)
+        assertTrue(vm.presupuestosState.value.metas.isEmpty())
+
+        // Volver a Todo y eliminar
+        vm.seleccionarFiltroPerfil(null)
+        vm.eliminarMeta(creada.id)
+        assertTrue(vm.presupuestosState.value.metas.isEmpty())
     }
 }

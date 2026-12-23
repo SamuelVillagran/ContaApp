@@ -79,4 +79,105 @@ class ParserTextoVozTest {
     fun `devuelve null para transcripcion en blanco`() {
         assertNull(parser.analizar("   ", categorias, hoy))
     }
+
+    @Test
+    fun `parsea correctamente separador de miles con coma punto y espacio`() {
+        listOf(
+            "gasté 30,000 pesos en una lotería",
+            "gasté 30.000 pesos en una lotería",
+            "gasté 30 000 pesos en una lotería",
+        ).forEach { frase ->
+            val resultado = parser.analizar(frase, categorias, hoy)!!
+            assertEquals(TipoMovimiento.EGRESO, resultado.borrador.tipoSugerido)
+            assertEquals(3_000_000L, resultado.borrador.montoSugeridoCentavos)
+            assertEquals("Lotería", resultado.descripcionSugerida)
+            assertEquals(DatosInicialesDb.CATEGORIA_EGRESO_PERSONAL_ID, resultado.borrador.categoriaSugeridaId)
+        }
+    }
+
+    @Test
+    fun `parsea miles con coma y centavos decimales con punto`() {
+        val resultado = parser.analizar("gasté \$30,000.50 en farmacia", categorias, hoy)!!
+
+        assertEquals(3_000_050L, resultado.borrador.montoSugeridoCentavos)
+        assertEquals("Farmacia", resultado.descripcionSugerida)
+    }
+
+    @Test
+    fun `detecta perfil y metodo de pago en frase completa`() {
+        val resultado = parser.analizar(
+            transcripcion = "anota un gasto de 45,500 pesos en almuerzo con tarjeta en empresa",
+            categorias = categorias,
+            hoy = hoy,
+            perfiles = DatosInicialesDb.perfiles,
+            metodosPago = DatosInicialesDb.metodosPago,
+        )!!
+
+        assertEquals(TipoMovimiento.EGRESO, resultado.borrador.tipoSugerido)
+        assertEquals(4_550_000L, resultado.borrador.montoSugeridoCentavos)
+        assertEquals("Almuerzo", resultado.descripcionSugerida)
+        assertEquals(DatosInicialesDb.PERFIL_EMPRESA_ID, resultado.perfilSugeridoId)
+        assertEquals(DatosInicialesDb.METODO_TARJETA_ID, resultado.metodoPagoSugeridoId)
+        assertEquals(DatosInicialesDb.CATEGORIA_EGRESO_PERSONAL_ID, resultado.borrador.categoriaSugeridaId)
+    }
+
+    @Test
+    fun `pagar por transferencia es egreso con metodo transferencia y no tipo transferencia`() {
+        val resultado = parser.analizar(
+            transcripcion = "pagué 80,000 en mercado por transferencia",
+            categorias = categorias,
+            hoy = hoy,
+            perfiles = DatosInicialesDb.perfiles,
+            metodosPago = DatosInicialesDb.metodosPago,
+        )!!
+
+        assertEquals(TipoMovimiento.EGRESO, resultado.borrador.tipoSugerido)
+        assertEquals(8_000_000L, resultado.borrador.montoSugeridoCentavos)
+        assertEquals(DatosInicialesDb.METODO_TRANSFERENCIA_ID, resultado.metodoPagoSugeridoId)
+        assertEquals("Mercado", resultado.descripcionSugerida)
+        assertEquals(DatosInicialesDb.CATEGORIA_EGRESO_CASA_ID, resultado.borrador.categoriaSugeridaId)
+    }
+
+    @Test
+    fun `detecta transferencia explicita a ahorro`() {
+        val resultado = parser.analizar(
+            transcripcion = "transferí 200,000 a ahorro",
+            categorias = categorias,
+            hoy = hoy,
+            perfiles = DatosInicialesDb.perfiles,
+            metodosPago = DatosInicialesDb.metodosPago,
+        )!!
+
+        assertEquals(TipoMovimiento.TRANSFERENCIA, resultado.borrador.tipoSugerido)
+        assertEquals(20_000_000L, resultado.borrador.montoSugeridoCentavos)
+        assertEquals(DatosInicialesDb.CATEGORIA_TRANSFERENCIA_AHORRO_ID, resultado.borrador.categoriaSugeridaId)
+    }
+
+    @Test
+    fun `prefiere el monto monetario sobre cantidades pequenas en la descripcion`() {
+        val resultado = parser.analizar(
+            transcripcion = "compré 3 cafés por 18,000 en efectivo",
+            categorias = categorias,
+            hoy = hoy,
+            perfiles = DatosInicialesDb.perfiles,
+            metodosPago = DatosInicialesDb.metodosPago,
+        )!!
+
+        assertEquals(1_800_000L, resultado.borrador.montoSugeridoCentavos)
+        assertEquals(DatosInicialesDb.METODO_EFECTIVO_ID, resultado.metodoPagoSugeridoId)
+        assertEquals("3 cafés", resultado.descripcionSugerida)
+    }
+
+    @Test
+    fun `soporta fecha relativa hace N dias y monto compuesto millon y mil`() {
+        val conDias = parser.analizar("gasté 1,500,000 en arriendo hace 2 días", categorias, hoy)!!
+        assertEquals(150_000_000L, conDias.borrador.montoSugeridoCentavos)
+        assertEquals(hoy.minusDays(2), conDias.fechaSugerida)
+        assertEquals("Arriendo", conDias.descripcionSugerida)
+
+        val compuesto = parser.analizar("me pagaron 1 millón 500 mil de sueldo", categorias, hoy)!!
+        assertEquals(TipoMovimiento.INGRESO, compuesto.borrador.tipoSugerido)
+        assertEquals(150_000_000L, compuesto.borrador.montoSugeridoCentavos)
+        assertEquals("Sueldo", compuesto.descripcionSugerida)
+    }
 }

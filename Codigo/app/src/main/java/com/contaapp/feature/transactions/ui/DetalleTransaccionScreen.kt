@@ -229,7 +229,7 @@ private fun BloqueMontoPrincipal(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
-            text = formatearMontoCentavos(state.montoCentavos, state.tipo),
+            text = formatearMontoCentavos(state.montoCentavos, state.tipo, state.moneda),
             color = colorMonto,
             fontSize = 34.sp,
             fontWeight = FontWeight.Bold,

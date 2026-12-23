@@ -84,6 +84,7 @@ fun RegistrosScreen(
                 )
                 VistaListaAnios(
                     anios = state.anios,
+                    moneda = state.moneda,
                     onSeleccionarAnio = onSeleccionarAnio,
                     modifier = Modifier.weight(1f),
                 )
@@ -96,6 +97,7 @@ fun RegistrosScreen(
                 VistaDetalleAnio(
                     anio = anioSeleccionado,
                     totalGastosCentavos = state.totalGastosAnioCentavos,
+                    moneda = state.moneda,
                     distribucion = state.distribucionAnio,
                     filtros = state.filtros,
                     filtroPerfilId = state.filtroPerfilId,
@@ -177,6 +179,7 @@ private fun BarraSuperiorRegistrosMeses(
 @Composable
 private fun VistaListaAnios(
     anios: List<ResumenAnioUi>,
+    moneda: String,
     onSeleccionarAnio: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -206,6 +209,7 @@ private fun VistaListaAnios(
             items(anios, key = { it.anio }) { resumen ->
                 TarjetaResumenAnio(
                     resumen = resumen,
+                    moneda = moneda,
                     onClick = { onSeleccionarAnio(resumen.anio) },
                 )
             }
@@ -216,6 +220,7 @@ private fun VistaListaAnios(
 @Composable
 private fun TarjetaResumenAnio(
     resumen: ResumenAnioUi,
+    moneda: String,
     onClick: () -> Unit,
 ) {
     val etiquetaMeses = if (resumen.cantidadMesesConMovimientos == 1) "mes" else "meses"
@@ -265,7 +270,7 @@ private fun TarjetaResumenAnio(
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "${resumen.cantidadMesesConMovimientos} $etiquetaMeses · Gastos ${formatearMontoCentavos(resumen.totalGastosCentavos)}",
+                    text = "${resumen.cantidadMesesConMovimientos} $etiquetaMeses · Gastos ${formatearMontoCentavos(resumen.totalGastosCentavos, moneda = moneda)}",
                     color = TextoSecundario,
                     fontSize = 13.sp,
                     maxLines = 1,
@@ -286,6 +291,7 @@ private fun TarjetaResumenAnio(
 private fun VistaDetalleAnio(
     anio: Int,
     totalGastosCentavos: Long,
+    moneda: String,
     distribucion: List<DistribucionUi>,
     filtros: List<FiltroPerfilUi>,
     filtroPerfilId: UUID?,
@@ -300,6 +306,7 @@ private fun VistaDetalleAnio(
         TarjetaTotalAnio(
             anio = anio,
             totalGastosCentavos = totalGastosCentavos,
+            moneda = moneda,
             distribucion = distribucion,
             modifier = Modifier.padding(horizontal = 20.dp),
         )
@@ -350,6 +357,7 @@ private fun VistaDetalleAnio(
                 items(meses, key = { "${it.anio}-${it.mes}" }) { resumenMes ->
                     ItemResumenMes(
                         resumen = resumenMes,
+                        moneda = moneda,
                         onClick = { onSeleccionarMes(resumenMes.mes, resumenMes.anio) },
                     )
                 }
@@ -362,6 +370,7 @@ private fun VistaDetalleAnio(
 private fun TarjetaTotalAnio(
     anio: Int,
     totalGastosCentavos: Long,
+    moneda: String,
     distribucion: List<DistribucionUi>,
     modifier: Modifier = Modifier,
 ) {
@@ -382,7 +391,7 @@ private fun TarjetaTotalAnio(
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = formatearMontoCentavos(totalGastosCentavos),
+                text = formatearMontoCentavos(totalGastosCentavos, moneda = moneda),
                 color = TextoPrimario,
                 fontSize = 30.sp,
                 fontWeight = FontWeight.Bold,
@@ -467,12 +476,13 @@ private fun ChipFiltroRegistros(
 @Composable
 private fun ItemResumenMes(
     resumen: ResumenMesUi,
+    moneda: String,
     onClick: () -> Unit,
 ) {
     val textoMonto = if (resumen.totalGastosCentavos > 0L) {
-        formatearMontoCentavos(resumen.totalGastosCentavos, TipoMovimiento.EGRESO)
+        formatearMontoCentavos(resumen.totalGastosCentavos, TipoMovimiento.EGRESO, moneda)
     } else {
-        "$ 0"
+        formatearMontoCentavos(0L, moneda = moneda)
     }
 
     Surface(

@@ -1,6 +1,7 @@
 package com.contaapp
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -147,7 +148,7 @@ private fun ContaAppRoot() {
         contract = ActivityResultContracts.StartIntentSenderForResult(),
     ) { result ->
         val data = result.data
-        if (result.resultCode == ComponentActivity.RESULT_OK && data != null) {
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
             when (val res = container.autorizadorGoogleDrive.extraerResultadoDesdeIntent(data)) {
                 is ResultadoAutorizacionGoogle.Autorizado -> {
                     reintentoTokenEnCurso = false
@@ -440,6 +441,15 @@ private fun ContaAppRoot() {
                             onCerrarDialogo = presupuestosViewModel::cerrarDialogoPresupuesto,
                             onGuardarPresupuesto = presupuestosViewModel::guardarPresupuesto,
                             onEliminarPresupuesto = presupuestosViewModel::eliminarPresupuesto,
+                            onSeleccionarTab = presupuestosViewModel::seleccionarTab,
+                            onAbrirNuevaMeta = presupuestosViewModel::abrirNuevaMeta,
+                            onAbrirEditarMeta = presupuestosViewModel::abrirEditarMeta,
+                            onCerrarDialogoMeta = presupuestosViewModel::cerrarDialogoMeta,
+                            onGuardarMeta = presupuestosViewModel::guardarMeta,
+                            onAbrirAporteMeta = presupuestosViewModel::abrirAporteMeta,
+                            onCerrarAporteMeta = presupuestosViewModel::cerrarAporteMeta,
+                            onRegistrarAporteMeta = presupuestosViewModel::registrarAporteMeta,
+                            onEliminarMeta = presupuestosViewModel::eliminarMeta,
                         )
                     }
 

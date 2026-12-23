@@ -85,6 +85,7 @@ class ConfiguracionViewModel(
             perfilActivoId = sesion.perfilActivoId?.takeIf { id -> perfiles.any { it.id == id } },
             categoriasGasto = categorias.filter { it.tipoPermitido == TipoMovimiento.EGRESO },
             categoriasIngreso = categorias.filter { it.tipoPermitido == TipoMovimiento.INGRESO },
+            categoriasTransferencia = categorias.filter { it.tipoPermitido == TipoMovimiento.TRANSFERENCIA },
             metodosPago = metodosPago,
             rutaExportaciones = rutaExportaciones,
             cuentaGoogleVinculada = sesion.cuentaGoogleVinculada,

@@ -10,6 +10,7 @@ data class ConfiguracionUiState(
     val perfilActivoId: UUID? = null,
     val categoriasGasto: List<Categoria> = emptyList(),
     val categoriasIngreso: List<Categoria> = emptyList(),
+    val categoriasTransferencia: List<Categoria> = emptyList(),
     val metodosPago: List<MetodoPago> = emptyList(),
     val rutaExportaciones: String = "Documents/ContaApp",
     val cuentaGoogleVinculada: String? = null,

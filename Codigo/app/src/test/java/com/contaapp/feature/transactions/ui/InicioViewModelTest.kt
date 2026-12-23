@@ -903,4 +903,65 @@ class InicioViewModelTest {
         viewModel.guardarNuevoMovimiento()
         assertNull(transacciones.transacciones.value.single().rutaComprobante)
     }
+
+    @Test
+    fun `transferencia carga categorias propias, respeta moneda del perfil y no altera saldo neto`() = runTest {
+        val transacciones = FakeTransaccionRepository()
+        val catalogo = FakeCatalogoRepository()
+        val perfilUsd = com.contaapp.core.domain.model.Perfil(
+            nombre = "Viajes USD",
+            tipo = com.contaapp.core.domain.model.TipoPerfil.PERSONAL,
+            moneda = "USD",
+        )
+        catalogo.guardarPerfil(perfilUsd)
+        val viewModel = InicioViewModel(
+            transaccionRepository = transacciones,
+            catalogoRepository = catalogo,
+            sesionLocalRepository = FakeSesionLocalRepository(),
+            fechaActual = { LocalDate.of(2026, 12, 22) },
+            zonaHoraria = ZoneOffset.UTC,
+            ioDispatcher = testDispatcher,
+        )
+
+        viewModel.abrirNuevoMovimiento()
+        viewModel.cambiarTipo(TipoMovimiento.TRANSFERENCIA)
+        val categoriasTransfer = viewModel.nuevoMovimientoState.value.categorias
+        assertTrue(categoriasTransfer.isNotEmpty())
+        assertTrue(categoriasTransfer.any { it.nombre == "Entre cuentas" })
+
+        viewModel.seleccionarPerfilMovimiento(perfilUsd.id)
+        assertEquals("USD", viewModel.nuevoMovimientoState.value.moneda)
+        viewModel.cambiarMonto("250.000")
+        viewModel.cambiarDescripcion("Paso a ahorro")
+        viewModel.guardarNuevoMovimiento()
+
+        val guardada = transacciones.transacciones.value.single()
+        assertEquals(TipoMovimiento.TRANSFERENCIA, guardada.tipo)
+        assertEquals("USD", guardada.moneda)
+        assertEquals(0L, viewModel.inicioState.value.saldoDisponibleCentavos)
+        assertEquals("USD", viewModel.inicioState.value.transacciones.single().moneda)
+    }
+
+    @Test
+    fun `procesarEntradaVoz rellena monto, descripcion, categoria, perfil y metodo de pago`() = runTest {
+        val viewModel = InicioViewModel(
+            transaccionRepository = FakeTransaccionRepository(),
+            catalogoRepository = FakeCatalogoRepository(),
+            sesionLocalRepository = FakeSesionLocalRepository(),
+            fechaActual = { LocalDate.of(2026, 12, 22) },
+            zonaHoraria = ZoneOffset.UTC,
+            ioDispatcher = testDispatcher,
+        )
+
+        viewModel.abrirNuevoMovimiento()
+        viewModel.procesarEntradaVoz("gasté 30,000 pesos en una lotería con tarjeta en empresa")
+
+        val form = viewModel.nuevoMovimientoState.value
+        assertEquals(TipoMovimiento.EGRESO, form.tipo)
+        assertEquals("30.000", form.montoTexto)
+        assertEquals("Lotería", form.descripcion)
+        assertEquals(DatosInicialesDb.CATEGORIA_EGRESO_PERSONAL_ID, form.categoriaSeleccionadaId)
+        assertEquals(DatosInicialesDb.PERFIL_EMPRESA_ID, form.perfilSeleccionadoId)
+        assertEquals(DatosInicialesDb.METODO_TARJETA_ID, form.metodoPagoSeleccionadoId)
+    }
 }

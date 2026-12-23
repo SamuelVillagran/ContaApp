@@ -2,10 +2,10 @@ package com.contaapp.core.data.storage
 
 import android.content.ContentValues
 import android.content.Context
-import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.core.content.FileProvider
 import java.io.File
 import java.io.IOException
 
@@ -100,7 +100,11 @@ class AlmacenamientoExportacionAndroid(
             ArchivoExportado(
                 nombreArchivo = nombreArchivo,
                 rutaVisible = archivo.absolutePath,
-                uri = Uri.fromFile(archivo).toString(),
+                uri = FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    archivo,
+                ).toString(),
             )
         }
     }

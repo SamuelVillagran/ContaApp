@@ -230,4 +230,42 @@ class CatalogoRepositoryRoomTest {
         assertEquals(totalPerfilesInicial, perfilDao.datos.value.size)
         assertEquals(totalMetodosInicial, metodoDao.datos.value.size)
     }
+
+    @Test
+    fun `asegurarDatosIniciales agrega categorias de transferencia si faltan y no resucita borradas`() = runTest {
+        val categoriaDao = FakeCategoriaDao()
+        val repositorio = CatalogoRepositoryRoom(
+            perfilDao = FakePerfilDao(),
+            categoriaDao = categoriaDao,
+            metodoPagoDao = FakeMetodoPagoDao(),
+        )
+
+        // Simula base existente solo con categorías de egreso/ingreso
+        val existentes = com.contaapp.core.data.local.DatosInicialesDb.categorias
+            .filter { it.tipoPermitido != TipoMovimiento.TRANSFERENCIA }
+            .map {
+                CategoriaEntity(
+                    id = it.id,
+                    nombre = it.nombre,
+                    tipoPermitido = it.tipoPermitido,
+                    colorHex = it.colorHex,
+                    actualizadoEn = 0L,
+                    estadoSync = EstadoSincronizacion.SINCRONIZADO,
+                )
+            }
+        categoriaDao.insertarTodas(existentes)
+
+        repositorio.asegurarDatosIniciales()
+
+        val transferencias = categoriaDao.datos.value.filter { it.tipoPermitido == TipoMovimiento.TRANSFERENCIA }
+        assertEquals(2, transferencias.size)
+        assertTrue(transferencias.all { it.actualizadoEn == 0L && it.estadoSync == EstadoSincronizacion.SINCRONIZADO })
+
+        // Si el usuario las borra lógicamente, no deben resucitarse
+        transferencias.forEach { repositorio.eliminarCategoria(it.id) }
+        repositorio.asegurarDatosIniciales()
+        assertTrue(
+            repositorio.observarCategorias().first().none { it.tipoPermitido == TipoMovimiento.TRANSFERENCIA },
+        )
+    }
 }

@@ -10,9 +10,11 @@ import com.contaapp.core.data.local.mapper.aEntidad
 import com.contaapp.core.domain.model.Categoria
 import com.contaapp.core.domain.model.MetodoPago
 import com.contaapp.core.domain.model.Perfil
+import com.contaapp.core.domain.model.TipoMovimiento
 import com.contaapp.core.domain.repository.CatalogoRepository
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 class CatalogoRepositoryRoom(
@@ -72,6 +74,22 @@ class CatalogoRepositoryRoom(
                     )
                 },
             )
+        } else {
+            // Asegurar categorías de transferencia en bases existentes sin resucitar borrados del usuario.
+            val tieneCategoriasTransferencia = categoriaDao.observarTodas().first()
+                .any { it.tipoPermitido == TipoMovimiento.TRANSFERENCIA }
+            if (!tieneCategoriasTransferencia) {
+                categoriaDao.insertarTodas(
+                    DatosInicialesDb.categorias
+                        .filter { it.tipoPermitido == TipoMovimiento.TRANSFERENCIA }
+                        .map {
+                            it.aEntidad(
+                                actualizadoEn = 0L,
+                                estadoSync = EstadoSincronizacion.SINCRONIZADO,
+                            )
+                        },
+                )
+            }
         }
     }
 

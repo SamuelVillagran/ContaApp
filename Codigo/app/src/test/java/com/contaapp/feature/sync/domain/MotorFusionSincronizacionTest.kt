@@ -148,4 +148,28 @@ class MotorFusionSincronizacionTest {
         assertEquals(original, decodificado)
         assertTrue(decodificado.perfiles.single().nombre == "Personal")
     }
+
+    @Test
+    fun `fusiona metasAhorro con LWW y descarta metas huerfanas sin perfil`() {
+        val local = SnapshotSincronizacion(
+            perfiles = listOf(PerfilSyncDto("p1", "Personal", "PERSONAL", "COP", actualizadoEn = 10L)),
+            metasAhorro = listOf(
+                MetaAhorroSyncDto("m1", "Viaje", 100_000L, 20_000L, "p1", colorHex = "#34D399", actualizadoEn = 50L),
+                MetaAhorroSyncDto("m-huerfana", "Huerfana", 10_000L, 0L, "p-no", colorHex = "#34D399", actualizadoEn = 50L),
+            ),
+        )
+        val remoto = SnapshotSincronizacion(
+            perfiles = listOf(PerfilSyncDto("p1", "Personal", "PERSONAL", "COP", actualizadoEn = 10L)),
+            metasAhorro = listOf(
+                MetaAhorroSyncDto("m1", "Viaje Europa", 100_000L, 60_000L, "p1", colorHex = "#38BDF8", actualizadoEn = 120L),
+            ),
+        )
+
+        val resultado = motor.fusionar(local = local, remoto = remoto, ahoraMs = 200L)
+
+        assertEquals(1, resultado.snapshotFinal.metasAhorro.size)
+        val meta = resultado.snapshotFinal.metasAhorro.single()
+        assertEquals("Viaje Europa", meta.nombre)
+        assertEquals(60_000L, meta.montoAhorradoCentavos)
+    }
 }

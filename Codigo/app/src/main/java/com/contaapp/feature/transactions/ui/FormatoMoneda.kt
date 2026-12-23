@@ -28,9 +28,24 @@ fun nombreMes(mes: Int): String {
     return NOMBRES_MESES[mes - 1]
 }
 
+fun simboloMoneda(moneda: String): String {
+    return when (moneda.trim().uppercase(Locale.ROOT)) {
+        "COP" -> "$"
+        "USD" -> "US$"
+        "EUR" -> "€"
+        "MXN" -> "MX$"
+        "ARS" -> "AR$"
+        "PEN" -> "S/"
+        "CLP" -> "CL$"
+        "" -> "$"
+        else -> moneda.trim().uppercase(Locale.ROOT)
+    }
+}
+
 fun formatearMontoCentavos(
     montoCentavos: Long,
     tipo: TipoMovimiento? = null,
+    moneda: String = "COP",
 ): String {
     val prefijo = when (tipo) {
         TipoMovimiento.INGRESO -> "+ "
@@ -48,11 +63,12 @@ fun formatearMontoCentavos(
         decimalSeparator = ','
     }
     val enteroFormateado = DecimalFormat("#,##0", simbolos).format(entero)
+    val simbolo = simboloMoneda(moneda)
 
     return if (decimales == 0L) {
-        "$prefijo$ $enteroFormateado"
+        "$prefijo$simbolo $enteroFormateado"
     } else {
-        "$prefijo$ $enteroFormateado,${decimales.toString().padStart(2, '0')}"
+        "$prefijo$simbolo $enteroFormateado,${decimales.toString().padStart(2, '0')}"
     }
 }
 
@@ -77,6 +93,12 @@ fun formatearCentavosParaEntrada(montoCentavos: Long): String {
 fun parsearMontoACentavos(texto: String): Long? {
     val limpio = texto
         .trim()
+        .replace("US$", "", ignoreCase = true)
+        .replace("MX$", "", ignoreCase = true)
+        .replace("AR$", "", ignoreCase = true)
+        .replace("CL$", "", ignoreCase = true)
+        .replace("S/", "", ignoreCase = true)
+        .replace("€", "")
         .replace("$", "")
         .replace(" ", "")
         .replace(".", "")

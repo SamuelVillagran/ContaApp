@@ -2,8 +2,12 @@ package com.contaapp.feature.voice.domain
 
 import com.contaapp.core.domain.model.BorradorVoz
 import com.contaapp.core.domain.model.Categoria
+import com.contaapp.core.domain.model.MetodoPago
+import com.contaapp.core.domain.model.Perfil
 import com.contaapp.core.domain.model.TipoMovimiento
+import java.text.Normalizer
 import java.time.LocalDate
+import java.util.UUID
 import kotlin.math.roundToLong
 
 class ParserTextoVoz(
@@ -14,21 +18,43 @@ class ParserTextoVoz(
         transcripcion: String,
         categorias: List<Categoria>,
         hoy: LocalDate = LocalDate.now(),
+        perfiles: List<Perfil> = emptyList(),
+        metodosPago: List<MetodoPago> = emptyList(),
     ): ResultadoAnalisisEntrada? {
         val original = transcripcion.trim()
         if (original.isEmpty()) return null
 
-        val normalizado = ClasificadorCategoriaLexico.normalizarTexto(original)
+        val normalizado = normalizarConAcentosPreservados(original).first
+        val fechaMatch = detectarFecha(normalizado, hoy)
         val tipo = detectarTipo(normalizado)
-        val fecha = detectarFecha(normalizado, hoy)
-        val montoMatch = extraerMonto(original, normalizado)
-        val descripcion = limpiarDescripcion(original, montoMatch?.textoCoincidencia)
+        val montoMatch = extraerMonto(original, normalizado, fechaMatch?.rangoEnNormalizado)
+        val metodoMatch = detectarMetodoPago(normalizado, metodosPago)
+        val perfilMatch = detectarPerfil(normalizado, perfiles)
 
-        val (categoriaId, confianzaCategoria) = clasificador.clasificar(
-            texto = "$descripcion $original",
+        val descripcion = limpiarDescripcion(
+            original = original,
+            montoMatch = montoMatch,
+            fechaRango = fechaMatch?.rangoEnNormalizado,
+            metodoRango = metodoMatch?.rangoEnNormalizado,
+            perfilRango = perfilMatch?.rangoEnNormalizado,
+        )
+
+        // Clasificar primero sobre la descripción limpia para que el nombre del perfil
+        // (ej. "en empresa") no secuestre la categoría real del movimiento (ej. "almuerzo").
+        val clasificacionDescripcion = clasificador.clasificar(
+            texto = descripcion,
             tipo = tipo,
             categorias = categorias,
         )
+        val (categoriaId, confianzaCategoria) = if (clasificacionDescripcion.first != null) {
+            clasificacionDescripcion
+        } else {
+            clasificador.clasificar(
+                texto = original,
+                tipo = tipo,
+                categorias = categorias,
+            )
+        }
 
         val confianza = buildConfianza(
             tieneMonto = montoMatch != null,
@@ -48,63 +74,169 @@ class ParserTextoVoz(
         return ResultadoAnalisisEntrada(
             borrador = borrador,
             descripcionSugerida = descripcion,
-            fechaSugerida = fecha,
+            fechaSugerida = fechaMatch?.fecha,
+            perfilSugeridoId = perfilMatch?.id,
+            metodoPagoSugeridoId = metodoMatch?.id,
         )
     }
 
     private fun detectarTipo(normalizado: String): TipoMovimiento {
+        val esTransferenciaExplicita = PATRONES_TRANSFERENCIA.any { it.containsMatchIn(normalizado) }
+        val tieneVerboGastoOIngreso = REGEX_VERBO_GASTO_INGRESO.containsMatchIn(normalizado)
+
+        if (esTransferenciaExplicita && !tieneVerboGastoOIngreso) {
+            return TipoMovimiento.TRANSFERENCIA
+        }
+
         val puntajeIngreso = PALABRAS_INGRESO.count { normalizado.contains(it) }
         val puntajeEgreso = PALABRAS_EGRESO.count { normalizado.contains(it) }
         return if (puntajeIngreso > puntajeEgreso) TipoMovimiento.INGRESO else TipoMovimiento.EGRESO
     }
 
-    private fun detectarFecha(normalizado: String, hoy: LocalDate): LocalDate? = when {
-        Regex("\\b(antier|anteayer)\\b").containsMatchIn(normalizado) -> hoy.minusDays(2)
-        Regex("\\bayer\\b").containsMatchIn(normalizado) -> hoy.minusDays(1)
-        Regex("\\bhoy\\b").containsMatchIn(normalizado) -> hoy
-        else -> null
+    private fun detectarFecha(normalizado: String, hoy: LocalDate): MatchFecha? {
+        REGEX_HACE_DIAS.find(normalizado)?.let { match ->
+            val dias = match.groupValues[1].toLongOrNull()
+            if (dias != null && dias in 0..365) {
+                return MatchFecha(hoy.minusDays(dias), match.range)
+            }
+        }
+        REGEX_ANTEAYER.find(normalizado)?.let { return MatchFecha(hoy.minusDays(2), it.range) }
+        REGEX_AYER.find(normalizado)?.let { return MatchFecha(hoy.minusDays(1), it.range) }
+        REGEX_HOY.find(normalizado)?.let { return MatchFecha(hoy, it.range) }
+        return null
     }
 
-    private fun extraerMonto(original: String, normalizado: String): MatchMonto? {
-        // 1. "medio millón"
-        REGEX_MEDIO_MILLON.find(normalizado)?.let { match ->
-            return MatchMonto(50_000_000L, match.value)
+    private fun detectarMetodoPago(
+        normalizado: String,
+        metodosPago: List<MetodoPago>,
+    ): MatchEntidad? {
+        if (metodosPago.isEmpty()) return null
+
+        val ordenados = metodosPago.sortedByDescending { it.nombre.length }
+        for (metodo in ordenados) {
+            val nombreNorm = ClasificadorCategoriaLexico.normalizarTexto(metodo.nombre)
+            if (nombreNorm.length < 3) continue
+            val regex = Regex(
+                "(?:\\b(?:con|en|por|via|mediante|usando)\\s+(?:la\\s+|el\\s+)?)?\\b${Regex.escape(nombreNorm)}\\b",
+            )
+            regex.find(normalizado)?.let { match ->
+                return MatchEntidad(metodo.id, match.range)
+            }
         }
 
-        // 2. Número + multiplicador ("1.5 millones", "2 millones", "50 mil", "25 lucas", "50k")
+        for ((patron, palabraClaveMetodo) in SINONIMOS_METODO_PAGO) {
+            val match = patron.find(normalizado) ?: continue
+            val metodo = ordenados.firstOrNull {
+                ClasificadorCategoriaLexico.normalizarTexto(it.nombre).contains(palabraClaveMetodo)
+            }
+            if (metodo != null) {
+                return MatchEntidad(metodo.id, match.range)
+            }
+        }
+        return null
+    }
+
+    private fun detectarPerfil(
+        normalizado: String,
+        perfiles: List<Perfil>,
+    ): MatchEntidad? {
+        if (perfiles.isEmpty()) return null
+
+        val ordenados = perfiles.sortedByDescending { it.nombre.length }
+        for (perfil in ordenados) {
+            val nombreNorm = ClasificadorCategoriaLexico.normalizarTexto(perfil.nombre)
+            if (nombreNorm.length < 3) continue
+            val regex = Regex(
+                "\\b(?:en|para|de|del|perfil|cuenta)\\s+(?:el\\s+perfil\\s+|la\\s+cuenta\\s+|la\\s+|el\\s+)?${Regex.escape(nombreNorm)}\\b",
+            )
+            regex.find(normalizado)?.let { match ->
+                return MatchEntidad(perfil.id, match.range)
+            }
+        }
+        return null
+    }
+
+    private fun extraerMonto(
+        original: String,
+        normalizado: String,
+        fechaRango: IntRange?,
+    ): MatchMonto? {
+        // 1. "medio millón"
+        REGEX_MEDIO_MILLON.find(normalizado)?.let { match ->
+            return MatchMonto(50_000_000L, rangoNormalizado = match.range)
+        }
+
+        // 2. Compuesto: "un/1 millón 500 mil" / "2 millones 300 mil"
+        REGEX_MILLON_Y_MIL.find(normalizado)?.let { match ->
+            val millonesRaw = match.groupValues[1]
+            val millones = if (millonesRaw == "un" || millonesRaw == "uno") {
+                1.0
+            } else {
+                millonesRaw.replace(",", ".").toDoubleOrNull() ?: return@let
+            }
+            val miles = match.groupValues[2].replace(",", ".").toDoubleOrNull() ?: return@let
+            val centavos = ((millones * 1_000_000.0) + (miles * 1_000.0)) * 100.0
+            if (centavos > 0.0) {
+                return MatchMonto(centavos.roundToLong(), rangoNormalizado = match.range)
+            }
+        }
+
+        // 3. Número + multiplicador ("30 mil", "25 lucas", "50k", "1,5 millones")
         REGEX_NUMERO_MULTIPLICADOR.find(normalizado)?.let { match ->
             val numeroTexto = match.groupValues[1].replace(",", ".")
             val multiplicadorTexto = match.groupValues[2]
             val base = numeroTexto.toDoubleOrNull()
             if (base != null && base > 0.0) {
-                val factor = when {
-                    multiplicadorTexto.startsWith("millon") -> 1_000_000.0
-                    else -> 1_000.0
-                }
+                val factor = if (multiplicadorTexto.startsWith("millon")) 1_000_000.0 else 1_000.0
                 val centavos = (base * factor * 100.0).roundToLong()
                 if (centavos > 0L) {
-                    return MatchMonto(centavos, match.value)
+                    return MatchMonto(centavos, rangoNormalizado = match.range)
                 }
             }
         }
 
-        // 3. Número formateado con o sin miles/decimales ("$50.000", "1.200.000", "50000", "123,45")
-        REGEX_NUMERO_FORMATEADO.find(original)?.let { match ->
-            val centavos = parsearNumeroMonetario(match.value)
-            if (centavos != null && centavos > 0L) {
-                return MatchMonto(centavos, match.value)
-            }
+        // 4. Número formateado con puntos, comas o espacios de miles ("30,000", "30.000", "30 000", "$30,000.50")
+        val candidatos = REGEX_NUMERO_FORMATEADO.findAll(original).mapNotNull { match ->
+            if (fechaRango != null && seSolapan(match.range, fechaRango)) return@mapNotNull null
+            val centavos = parsearNumeroMonetario(match.value) ?: return@mapNotNull null
+            if (centavos <= 0L) return@mapNotNull null
+
+            val raw = match.value
+            val tieneSeparadorMiles = raw.contains('.') || raw.contains(',') || raw.trim().replace("$", "").trim().contains(' ')
+            val tieneSimbolo = raw.contains('$')
+            val antes = normalizado.substring(0, match.range.first.coerceAtMost(normalizado.length)).trimEnd()
+            val despues = normalizado.substring((match.range.last + 1).coerceAtMost(normalizado.length)).trimStart()
+            val seguidoDeMoneda = REGEX_MONEDA_SIGUIENTE.containsMatchIn(despues)
+            val precedidoDeCue = REGEX_CUE_MONTO_ANTERIOR.containsMatchIn(antes)
+
+            var puntaje = 0
+            if (tieneSimbolo) puntaje += 4
+            if (seguidoDeMoneda) puntaje += 4
+            if (tieneSeparadorMiles) puntaje += 3
+            if (precedidoDeCue) puntaje += 2
+            if (centavos >= 100_000L) puntaje += 1 // >= 1.000 pesos
+
+            CandidatoMonto(
+                centavos = centavos,
+                rangoOriginal = match.range,
+                puntaje = puntaje,
+            )
+        }.toList()
+
+        if (candidatos.isNotEmpty()) {
+            val mejor = candidatos.maxWith(compareBy<CandidatoMonto> { it.puntaje }.thenBy { it.centavos })
+            return MatchMonto(mejor.centavos, rangoOriginal = mejor.rangoOriginal)
         }
 
-        // 4. Número hablado en español ("cincuenta mil", "quince mil", "un millón", "dos mil quinientos")
+        // 5. Número hablado en español ("treinta mil", "quince mil", "un millón")
         return extraerNumeroEnPalabras(normalizado)
     }
 
     private fun parsearNumeroMonetario(raw: String): Long? {
-        val sinSimbolo = raw.trim().replace("$", "").replace(" ", "")
+        val sinSimbolo = raw.trim().replace("$", "").trim()
         if (sinSimbolo.isEmpty()) return null
 
-        // Si tiene punto seguido de exactamente 3 dígitos (repetible), es separador de miles
+        // Miles con punto y decimales opcionales con coma ("30.000", "1.200.000,50")
         if (sinSimbolo.matches(Regex("^\\d{1,3}(\\.\\d{3})+(,\\d{1,2})?$"))) {
             val partes = sinSimbolo.replace(".", "").split(",")
             val entero = partes[0].toLongOrNull() ?: return null
@@ -112,39 +244,59 @@ class ParserTextoVoz(
             return entero * 100L + centavos
         }
 
-        // Si tiene coma con 1-2 decimales
-        if (sinSimbolo.matches(Regex("^\\d+(,\\d{1,2})$"))) {
-            val partes = sinSimbolo.split(",")
+        // Miles con coma y decimales opcionales con punto ("30,000", "1,200,000.50")
+        if (sinSimbolo.matches(Regex("^\\d{1,3}(,\\d{3})+(\\.\\d{1,2})?$"))) {
+            val partes = sinSimbolo.replace(",", "").split(".")
+            val entero = partes[0].toLongOrNull() ?: return null
+            val centavos = partes.getOrNull(1)?.padEnd(2, '0')?.toLongOrNull() ?: 0L
+            return entero * 100L + centavos
+        }
+
+        // Miles con espacio y decimales opcionales ("30 000", "1 200 000,50")
+        if (sinSimbolo.matches(Regex("^\\d{1,3}(\\s\\d{3})+([.,]\\d{1,2})?$"))) {
+            val compacto = sinSimbolo.replace(Regex("\\s+"), "")
+            val partes = compacto.split(Regex("[.,]"))
+            val entero = partes[0].toLongOrNull() ?: return null
+            val centavos = partes.getOrNull(1)?.padEnd(2, '0')?.toLongOrNull() ?: 0L
+            return entero * 100L + centavos
+        }
+
+        // Decimal con coma o punto (1 o 2 dígitos decimales)
+        if (sinSimbolo.matches(Regex("^\\d+[.,]\\d{1,2}$"))) {
+            val partes = sinSimbolo.split(Regex("[.,]"))
             val entero = partes[0].toLongOrNull() ?: return null
             val centavos = partes[1].padEnd(2, '0').toLongOrNull() ?: 0L
             return entero * 100L + centavos
         }
 
-        // Entero simple (evita confundir años/teléfonos? En voz normalmente es el monto)
-        val entero = sinSimbolo.replace(".", "").replace(",", "").toLongOrNull() ?: return null
+        val entero = sinSimbolo.replace(Regex("[^0-9]"), "").toLongOrNull() ?: return null
         return if (entero > 0L) entero * 100L else null
     }
 
     private fun extraerNumeroEnPalabras(normalizado: String): MatchMonto? {
-        val tokens = normalizado.split(Regex("\\s+")).filter { it.isNotBlank() }
+        val matchesPalabras = Regex("\\S+").findAll(normalizado).toList()
         var i = 0
-        while (i < tokens.size) {
-            val primero = tokens[i].trim(',', '.', ';', ':')
+        while (i < matchesPalabras.size) {
+            val primero = matchesPalabras[i].value.trim(',', '.', ';', ':')
             if (esTokenNumerico(primero)) {
-                val recolectados = mutableListOf<String>()
+                val recolectados = mutableListOf<MatchResult>()
                 var j = i
-                while (j < tokens.size) {
-                    val actual = tokens[j].trim(',', '.', ';', ':')
-                    if (esTokenNumerico(actual) || (actual == "y" && recolectados.isNotEmpty() && j + 1 < tokens.size && esTokenNumerico(tokens[j + 1].trim(',', '.', ';', ':')))) {
-                        recolectados.add(actual)
+                while (j < matchesPalabras.size) {
+                    val actual = matchesPalabras[j].value.trim(',', '.', ';', ':')
+                    val siguiente = matchesPalabras.getOrNull(j + 1)?.value?.trim(',', '.', ';', ':')
+                    if (esTokenNumerico(actual) ||
+                        (actual == "y" && recolectados.isNotEmpty() && siguiente != null && esTokenNumerico(siguiente))
+                    ) {
+                        recolectados.add(matchesPalabras[j])
                         j++
                     } else {
                         break
                     }
                 }
-                val valor = convertirPalabrasANumero(recolectados)
+                val valor = convertirPalabrasANumero(recolectados.map { it.value.trim(',', '.', ';', ':') })
                 if (valor != null && valor > 0L) {
-                    return MatchMonto(valor * 100L, recolectados.joinToString(" "))
+                    val rango = recolectados.first().range.first..recolectados.last().range.last
+                    return MatchMonto(valor * 100L, rangoNormalizado = rango)
                 }
                 i = j
             } else {
@@ -200,34 +352,132 @@ class ParserTextoVoz(
         return if (vioNumero && resultado > 0L) resultado else null
     }
 
-    private fun limpiarDescripcion(original: String, textoMonto: String?): String {
-        var limpio = original
-        if (!textoMonto.isNullOrBlank()) {
-            limpio = Regex(Regex.escape(textoMonto), RegexOption.IGNORE_CASE)
-                .replaceFirst(limpio, " ")
-            // Si el monto estaba en texto sin acentos ("un millon" vs "un millón")
-            val normLimpio = ClasificadorCategoriaLexico.normalizarTexto(limpio)
-            val normMonto = ClasificadorCategoriaLexico.normalizarTexto(textoMonto)
-            val idx = normLimpio.indexOf(normMonto)
-            if (idx >= 0 && idx + normMonto.length <= limpio.length) {
-                limpio = limpio.removeRange(idx, idx + normMonto.length)
+    private fun limpiarDescripcion(
+        original: String,
+        montoMatch: MatchMonto?,
+        fechaRango: IntRange?,
+        metodoRango: IntRange?,
+        perfilRango: IntRange?,
+    ): String {
+        val (normalizado, mapaIndices) = normalizarConAcentosPreservados(original)
+
+        val rangosARemover = mutableListOf<IntRange>()
+        montoMatch?.rangoOriginal?.let { rangosARemover.add(it) }
+        montoMatch?.rangoNormalizado?.let { mapearRangoAOriginal(it, mapaIndices, original.length) }
+            ?.let { rangosARemover.add(it) }
+        fechaRango?.let { mapearRangoAOriginal(it, mapaIndices, original.length) }
+            ?.let { rangosARemover.add(it) }
+        metodoRango?.let { mapearRangoAOriginal(it, mapaIndices, original.length) }
+            ?.let { rangosARemover.add(it) }
+
+        val sinBasicos = removerRangos(original, rangosARemover)
+        val limpioSinBasicos = postProcesarTextoDescripcion(sinBasicos)
+
+        // Solo quitar la mención al perfil si aún queda descripción útil (ej. "almuerzo en empresa" -> "Almuerzo")
+        val resultado = if (perfilRango != null) {
+            val rangoPerfilOrig = mapearRangoAOriginal(perfilRango, mapaIndices, original.length)
+            if (rangoPerfilOrig != null) {
+                val candidato = postProcesarTextoDescripcion(
+                    removerRangos(original, rangosARemover + listOf(rangoPerfilOrig)),
+                )
+                if (candidato.any { it.isLetter() }) candidato else limpioSinBasicos
+            } else {
+                limpioSinBasicos
+            }
+        } else {
+            limpioSinBasicos
+        }
+
+        val final = if (resultado.any { it.isLetter() }) resultado else original
+        return final.replaceFirstChar { it.uppercase() }
+    }
+
+    private fun postProcesarTextoDescripcion(texto: String): String {
+        var limpio = texto
+        // Quitar verbos y frases de dictado iniciales (puede haber encadenados: "anota un gasto de...")
+        var anterior: String
+        do {
+            anterior = limpio
+            limpio = REGEX_PREFIJO_DICTADO.replaceFirst(limpio.trim(), "")
+        } while (limpio != anterior)
+
+        // Quitar palabras de moneda y fechas sueltas
+        limpio = REGEX_RUIDO_MONEDA_FECHA.replace(limpio, " ")
+        limpio = limpio.replace(Regex("\\s+"), " ").trim(' ', ',', '.', '-', ';', ':')
+
+        // Quitar preposiciones y artículos sobrantes al inicio y al final
+        do {
+            anterior = limpio
+            limpio = REGEX_PREP_INICIAL.replaceFirst(limpio, "")
+            limpio = REGEX_PREP_FINAL.replaceFirst(limpio, "")
+            limpio = limpio.replace(Regex("\\s+"), " ").trim(' ', ',', '.', '-', ';', ':')
+        } while (limpio != anterior)
+
+        return limpio
+    }
+
+    private fun normalizarConAcentosPreservados(original: String): Pair<String, List<Int>> {
+        val sb = StringBuilder(original.length)
+        val mapa = ArrayList<Int>(original.length)
+        for (i in original.indices) {
+            val c = original[i]
+            val nfd = Normalizer.normalize(c.toString(), Normalizer.Form.NFD)
+                .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+                .lowercase()
+            for (ch in nfd) {
+                sb.append(ch)
+                mapa.add(i)
+            }
+        }
+        return sb.toString() to mapa
+    }
+
+    private fun mapearRangoAOriginal(
+        rangoNorm: IntRange,
+        mapaIndices: List<Int>,
+        longitudOriginal: Int,
+    ): IntRange? {
+        if (rangoNorm.isEmpty() || mapaIndices.isEmpty()) return null
+        val inicio = mapaIndices.getOrNull(rangoNorm.first) ?: return null
+        val fin = mapaIndices.getOrNull(rangoNorm.last) ?: (longitudOriginal - 1)
+        return inicio.coerceIn(0, longitudOriginal - 1)..fin.coerceIn(0, longitudOriginal - 1)
+    }
+
+    private fun removerRangos(texto: String, rangos: List<IntRange>): String {
+        if (rangos.isEmpty()) return texto
+        val ordenados = rangos
+            .filter { it.first <= it.last && it.first in texto.indices }
+            .sortedBy { it.first }
+        if (ordenados.isEmpty()) return texto
+
+        val fusionados = mutableListOf<IntRange>()
+        for (rango in ordenados) {
+            val finClamped = rango.last.coerceAtMost(texto.lastIndex)
+            val ultimo = fusionados.lastOrNull()
+            if (ultimo != null && rango.first <= ultimo.last + 1) {
+                fusionados[fusionados.lastIndex] = ultimo.first..maxOf(ultimo.last, finClamped)
+            } else {
+                fusionados.add(rango.first..finClamped)
             }
         }
 
-        // Quitar verbos de acción iniciales
-        limpio = REGEX_VERBO_INICIAL.replaceFirst(limpio.trim(), "")
-        // Quitar palabras de moneda y fechas relativas
-        limpio = REGEX_RUIDO_MONEDA_FECHA.replace(limpio, " ")
-        // Normalizar espacios
-        limpio = limpio.replace(Regex("\\s+"), " ").trim(' ', ',', '.', '-', ';', ':')
-        // Quitar preposiciones iniciales/finales
-        limpio = REGEX_PREP_INICIAL.replaceFirst(limpio, "")
-        limpio = REGEX_PREP_FINAL.replaceFirst(limpio, "")
-        limpio = limpio.replace(Regex("\\s+"), " ").trim(' ', ',', '.', '-', ';', ':')
-
-        val resultado = limpio.ifBlank { original }
-        return resultado.replaceFirstChar { it.uppercase() }
+        val sb = StringBuilder(texto.length)
+        var cursor = 0
+        for (rango in fusionados) {
+            if (cursor < rango.first) {
+                sb.append(texto, cursor, rango.first)
+            }
+            sb.append(' ')
+            cursor = rango.last + 1
+        }
+        if (cursor < texto.length) {
+            sb.append(texto, cursor, texto.length)
+        }
+        return sb.toString()
     }
+
+    private fun seSolapan(a: IntRange, b: IntRange): Boolean =
+        a.first <= b.last && b.first <= a.last
 
     private fun buildConfianza(
         tieneMonto: Boolean,
@@ -243,7 +493,24 @@ class ParserTextoVoz(
 
     private data class MatchMonto(
         val centavos: Long,
-        val textoCoincidencia: String,
+        val rangoOriginal: IntRange? = null,
+        val rangoNormalizado: IntRange? = null,
+    )
+
+    private data class CandidatoMonto(
+        val centavos: Long,
+        val rangoOriginal: IntRange,
+        val puntaje: Int,
+    )
+
+    private data class MatchFecha(
+        val fecha: LocalDate,
+        val rangoEnNormalizado: IntRange,
+    )
+
+    private data class MatchEntidad(
+        val id: UUID,
+        val rangoEnNormalizado: IntRange,
     )
 
     companion object {
@@ -255,31 +522,61 @@ class ParserTextoVoz(
         private val PALABRAS_EGRESO = listOf(
             "gast", "pagu", "compr", "cost", "salio", "factura",
             "mercado", "uber", "taxi", "almuerzo", "cafe", "arriendo",
-            "recarga", "domicilio",
+            "recarga", "domicilio", "loteria",
         )
+        private val PATRONES_TRANSFERENCIA = listOf(
+            Regex("\\b(?:transfer[ií]|traslad[eé]|mov[ií]\\s+(?:plata|dinero|fondos)?\\s*a|pas[eé]\\s+(?:plata|dinero)?\\s*a)\\b"),
+            Regex("\\bentre\\s+cuentas\\b"),
+            Regex("\\b(?:hice\\s+)?una\\s+transferencia\\s+(?:a|hacia|entre)\\b"),
+            Regex("\\ba\\s+ahorro\\b"),
+        )
+        private val REGEX_VERBO_GASTO_INGRESO = Regex(
+            "\\b(?:gast[eé]|pagu[eé]|compr[eé]|recib[ií]|cobr[eé]|gan[eé]|vend[ií]|me\\s+pagaron|ingres[eé])\\b",
+        )
+
+        private val SINONIMOS_METODO_PAGO: List<Pair<Regex, String>> = listOf(
+            Regex("\\b(?:con|en|por|via|mediante|usando)?\\s*(?:la\\s+)?tarjeta\\s+de\\s+(?:credito|debito)\\b") to "tarjeta",
+            Regex("\\b(?:con|en|por|via|mediante|usando)?\\s*(?:debito|credito|visa|mastercard)\\b") to "tarjeta",
+            Regex("\\b(?:con|en|por|via|mediante|usando)\\s+(?:el\\s+)?(?:cash|billete|efectivo)\\b") to "efectivo",
+            Regex("\\b(?:con|en|por|via|mediante|usando)\\s+(?:una\\s+)?(?:transferencia\\s+bancaria|transferencia|pse|nequi|daviplata)\\b") to "transferencia",
+        )
+
+        private val REGEX_HACE_DIAS = Regex("\\bhace\\s+(\\d{1,2})\\s+dias?\\b")
+        private val REGEX_ANTEAYER = Regex("\\b(?:antier|anteayer)\\b")
+        private val REGEX_AYER = Regex("\\bayer\\b")
+        private val REGEX_HOY = Regex("\\bhoy\\b")
 
         private val REGEX_MEDIO_MILLON = Regex("\\bmedio\\s+millon\\b")
+        private val REGEX_MILLON_Y_MIL = Regex(
+            "(?<!\\d)\\$?\\s*(un|uno|\\d+(?:[.,]\\d{1,2})?)\\s*(?:millones|millon)\\s+(\\d+(?:[.,]\\d{1,2})?)\\s*mil\\b",
+        )
         private val REGEX_NUMERO_MULTIPLICADOR = Regex(
-            "\\$?\\s*(\\d+(?:[.,]\\d{1,2})?)\\s*(millones|millon|mil|lucas|luca|k)\\b",
+            "(?<!\\d)\\$?\\s*(\\d+(?:[.,]\\d{1,2})?)\\s*(millones|millon|mil|lucas|luca|k)\\b",
         )
         private val REGEX_NUMERO_FORMATEADO = Regex(
-            "\\$?\\s*\\d{1,3}(?:\\.\\d{3})+(?:,\\d{1,2})?|\\$?\\s*\\d+(?:,\\d{1,2})?",
+            "(?<!\\d)\\$?\\s*(?:\\d{1,3}(?:\\.\\d{3})+(?:,\\d{1,2})?|\\d{1,3}(?:,\\d{3})+(?:\\.\\d{1,2})?|\\d{1,3}(?:\\s\\d{3})+(?:[.,]\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?)(?!\\d)",
+        )
+        private val REGEX_MONEDA_SIGUIENTE = Regex(
+            "^(?:pesos|peso|cop|dolares|dolar|usd|euros|euro|eur|soles)\\b",
+        )
+        private val REGEX_CUE_MONTO_ANTERIOR = Regex(
+            "\\b(?:por|de|gaste|pague|compre|recibi|cobre|gane|vendi|transferi|cuesta|costo|salio|valor)$",
         )
 
-        private val REGEX_VERBO_INICIAL = Regex(
-            "^(?:ayer\\s+|hoy\\s+|antier\\s+|anteayer\\s+)?(?:me\\s+)?(?:gast[eé]|pagu[eé]|pagaron|compr[eé]|recib[ií]|ingres[eé]|cobr[eé]|gan[eé]|vend[ií]|cost[oó]|sali[oó]|ahorr[eé]|transfer[ií]|di|puse)(?=\\s|$|[,.;:])\\s*",
+        private val REGEX_PREFIJO_DICTADO = Regex(
+            "^(?:(?:anota|anotame|agrega|agregame|registra|registrame|pon|ponme|apunta|apuntame)\\s+|(?:un|una)\\s+(?:gasto|ingreso|egreso|compra|pago|transferencia)(?:\\s+(?:de|por))?\\s+|me\\s+|(?:gast[eé]|pagu[eé]|pagaron|compr[eé]|recib[ií]|ingres[eé]|cobr[eé]|gan[eé]|vend[ií]|cost[oó]|sali[oó]|ahorr[eé]|transfer[ií]|traslad[eé]|pas[eé]|mov[ií]|di|puse)(?=\\s|$|[,.;:])\\s*)",
             RegexOption.IGNORE_CASE,
         )
         private val REGEX_RUIDO_MONEDA_FECHA = Regex(
-            "\\b(?:pesos|peso|cop|d[oó]lares|d[oó]lar|usd|lucas|luca|hoy|ayer|antier|anteayer|de\\s+pesos)\\b|\\$",
+            "\\b(?:pesos|peso|cop|d[oó]lares|d[oó]lar|usd|euros|euro|eur|soles|lucas|luca|hoy|ayer|antier|anteayer)\\b|\\$",
             RegexOption.IGNORE_CASE,
         )
         private val REGEX_PREP_INICIAL = Regex(
-            "^(?:en\\s+el|en\\s+la|en\\s+los|en\\s+las|en|de\\s+la|de\\s+los|del|de|por\\s+el|por\\s+la|por|para\\s+el|para\\s+la|para|un|una|el|la|los|las)\\b\\s*",
+            "^(?:en\\s+el|en\\s+la|en\\s+los|en\\s+las|en|de\\s+la|de\\s+los|del|de|por\\s+el|por\\s+la|por|para\\s+el|para\\s+la|para|con\\s+el|con\\s+la|con|a\\s+la|al|a|un|una|unos|unas|el|la|los|las)\\b\\s*",
             RegexOption.IGNORE_CASE,
         )
         private val REGEX_PREP_FINAL = Regex(
-            "\\s+\\b(?:en|de|del|por|para|el|la|un|una)$",
+            "\\s+\\b(?:en|de|del|por|para|con|a|al|el|la|un|una)$",
             RegexOption.IGNORE_CASE,
         )
 

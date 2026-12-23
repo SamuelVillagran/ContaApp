@@ -150,6 +150,9 @@ class GraficasViewModel(
             }
         }
 
+        val perfilActivo = perfiles.firstOrNull { it.id == seleccion.filtroPerfilId }
+        val moneda = perfilActivo?.moneda ?: perfiles.firstOrNull()?.moneda ?: "COP"
+
         GraficasUiState(
             anioSeleccionado = anioEfectivo,
             aniosDisponibles = aniosDisponibles,
@@ -162,6 +165,7 @@ class GraficasViewModel(
             tasaAhorroPorcentaje = tasaAhorro,
             evolucionMensual = evolucion,
             desgloseCategorias = desglose,
+            moneda = moneda,
         )
     }.stateIn(
         scope = viewModelScope,

@@ -1,3 +1,4 @@
+import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -22,13 +23,43 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    val keystorePropertiesFile = rootProject.file("keystore.properties")
+    val keystoreProperties = Properties().apply {
+        if (keystorePropertiesFile.exists()) {
+            keystorePropertiesFile.inputStream().use(::load)
+        }
+    }
+
+    signingConfigs {
+        val storeFilePath = keystoreProperties.getProperty("storeFile")?.trim()
+        val storePasswordProp = keystoreProperties.getProperty("storePassword")?.trim()
+        val keyAliasProp = keystoreProperties.getProperty("keyAlias")?.trim()
+        val keyPasswordProp = keystoreProperties.getProperty("keyPassword")?.trim()
+        if (!storeFilePath.isNullOrEmpty() &&
+            !storePasswordProp.isNullOrEmpty() &&
+            !keyAliasProp.isNullOrEmpty() &&
+            !keyPasswordProp.isNullOrEmpty()
+        ) {
+            create("release") {
+                storeFile = rootProject.file(storeFilePath)
+                storePassword = storePasswordProp
+                keyAlias = keyAliasProp
+                keyPassword = keyPasswordProp
+            }
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            // Usa firma de producción cuando existe Codigo/keystore.properties;
+            // de lo contrario cae a la firma debug para generar un APK instalable de prueba.
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 
@@ -83,4 +114,9 @@ dependencies {
     // Unit testing
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+
+    // Instrumented testing (Room migrations on device/emulator)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.kotlinx.coroutines.test)
 }

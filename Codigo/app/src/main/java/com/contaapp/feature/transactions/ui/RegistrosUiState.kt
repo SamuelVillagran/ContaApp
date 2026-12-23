@@ -24,4 +24,5 @@ data class RegistrosUiState(
     val filtros: List<FiltroPerfilUi> = emptyList(),
     val filtroPerfilId: UUID? = null,
     val mesesDelAnio: List<ResumenMesUi> = emptyList(),
+    val moneda: String = "COP",
 )

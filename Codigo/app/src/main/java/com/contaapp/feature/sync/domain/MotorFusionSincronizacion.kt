@@ -67,6 +67,16 @@ class MotorFusionSincronizacion {
         subidos += transaccionesFusion.subidos
         descargados += transaccionesFusion.descargados
 
+        val metasFusion = fusionarColeccion(
+            local = local.metasAhorro,
+            remoto = baseRemota.metasAhorro,
+            obtenerId = { it.id },
+            obtenerActualizadoEn = { it.actualizadoEn },
+            estaEliminado = { it.eliminadoEn != null },
+        )
+        subidos += metasFusion.subidos
+        descargados += metasFusion.descargados
+
         val idsPerfiles = perfilesFusion.items.map { it.id }.toSet()
         val idsCategorias = categoriasFusion.items.map { it.id }.toSet()
         val idsMetodos = metodosFusion.items.map { it.id }.toSet()
@@ -79,6 +89,9 @@ class MotorFusionSincronizacion {
                 it.perfilId in idsPerfiles &&
                 it.metodoPagoId in idsMetodos
         }
+        val metasValidas = metasFusion.items.filter {
+            it.perfilId in idsPerfiles
+        }
 
         val snapshotFinal = SnapshotSincronizacion(
             version = SnapshotSincronizacion.VERSION_ACTUAL,
@@ -88,6 +101,7 @@ class MotorFusionSincronizacion {
             metodosPago = metodosFusion.items.sortedBy { it.id },
             presupuestos = presupuestosValidos.sortedBy { it.id },
             transacciones = transaccionesValidas.sortedBy { it.id },
+            metasAhorro = metasValidas.sortedBy { it.id },
         )
 
         return ResultadoFusion(

@@ -175,6 +175,7 @@ fun GraficasScreen(
                 TarjetaDesgloseCategorias(
                     tipoDesglose = state.tipoDesglose,
                     categorias = state.desgloseCategorias,
+                    moneda = state.moneda,
                     onSeleccionarTipo = onSeleccionarTipoDesglose,
                     modifier = Modifier.padding(horizontal = 20.dp),
                 )
@@ -233,13 +234,13 @@ private fun TarjetaResumenKpi(
             ) {
                 CeldaKpi(
                     etiqueta = "Ingresos",
-                    valor = formatearMontoCentavos(state.totalIngresosCentavos),
+                    valor = formatearMontoCentavos(state.totalIngresosCentavos, moneda = state.moneda),
                     colorValor = ColorIngreso,
                     modifier = Modifier.weight(1f),
                 )
                 CeldaKpi(
                     etiqueta = "Gastos",
-                    valor = formatearMontoCentavos(state.totalGastosCentavos),
+                    valor = formatearMontoCentavos(state.totalGastosCentavos, moneda = state.moneda),
                     colorValor = ColorEgreso,
                     modifier = Modifier.weight(1f),
                 )
@@ -251,7 +252,7 @@ private fun TarjetaResumenKpi(
             ) {
                 CeldaKpi(
                     etiqueta = "Balance neto",
-                    valor = formatearMontoCentavos(state.balanceNetoCentavos),
+                    valor = formatearMontoCentavos(state.balanceNetoCentavos, moneda = state.moneda),
                     colorValor = if (state.balanceNetoCentavos >= 0L) TextoPrimario else ColorEgreso,
                     modifier = Modifier.weight(1f),
                 )
@@ -428,6 +429,7 @@ private fun LeyendaPunto(color: Color, texto: String) {
 private fun TarjetaDesgloseCategorias(
     tipoDesglose: TipoMovimiento,
     categorias: List<CategoriaGraficaUi>,
+    moneda: String,
     onSeleccionarTipo: (TipoMovimiento) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -526,7 +528,7 @@ private fun TarjetaDesgloseCategorias(
                                     modifier = Modifier.weight(1f),
                                 )
                                 Text(
-                                    text = "${formatearMontoCentavos(cat.montoCentavos)} · ${cat.porcentaje}%",
+                                    text = "${formatearMontoCentavos(cat.montoCentavos, moneda = moneda)} · ${cat.porcentaje}%",
                                     color = TextoSecundario,
                                     fontSize = 12.sp,
                                 )

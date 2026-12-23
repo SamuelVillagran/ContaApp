@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.contaapp.core.data.local.ContaAppDatabase
 import com.contaapp.core.data.local.entity.CategoriaEntity
 import com.contaapp.core.data.local.entity.EstadoSincronizacion
+import com.contaapp.core.data.local.entity.MetaAhorroEntity
 import com.contaapp.core.data.local.entity.MetodoPagoEntity
 import com.contaapp.core.data.local.entity.PerfilEntity
 import com.contaapp.core.data.local.entity.PresupuestoEntity
@@ -12,6 +13,7 @@ import com.contaapp.core.domain.model.TipoMovimiento
 import com.contaapp.core.domain.model.TipoPerfil
 import com.contaapp.feature.sync.domain.CategoriaSyncDto
 import com.contaapp.feature.sync.domain.FuenteDatosLocalSync
+import com.contaapp.feature.sync.domain.MetaAhorroSyncDto
 import com.contaapp.feature.sync.domain.MetodoPagoSyncDto
 import com.contaapp.feature.sync.domain.PerfilSyncDto
 import com.contaapp.feature.sync.domain.PresupuestoSyncDto
@@ -81,6 +83,20 @@ class FuenteDatosLocalSyncRoom(
             )
         }
 
+        val metasAhorro = database.metaAhorroDao().obtenerTodosParaSync().map { entity ->
+            MetaAhorroSyncDto(
+                id = entity.id.toString(),
+                nombre = entity.nombre,
+                montoObjetivoCentavos = entity.montoObjetivoCentavos,
+                montoAhorradoCentavos = entity.montoAhorradoCentavos,
+                perfilId = entity.perfilId.toString(),
+                fechaLimiteEpochDay = entity.fechaLimiteEpochDay,
+                colorHex = entity.colorHex,
+                actualizadoEn = entity.actualizadoEn,
+                eliminadoEn = entity.eliminadoEn,
+            )
+        }
+
         return SnapshotSincronizacion(
             version = SnapshotSincronizacion.VERSION_ACTUAL,
             generadoEnMs = System.currentTimeMillis(),
@@ -89,6 +105,7 @@ class FuenteDatosLocalSyncRoom(
             metodosPago = metodosPago,
             presupuestos = presupuestos,
             transacciones = transacciones,
+            metasAhorro = metasAhorro,
         )
     }
 
@@ -185,12 +202,31 @@ class FuenteDatosLocalSyncRoom(
                 )
             }
 
+            val metasAhorro = snapshot.metasAhorro.mapNotNull { dto ->
+                val id = parsearUuid(dto.id) ?: return@mapNotNull null
+                val perfilId = parsearUuid(dto.perfilId) ?: return@mapNotNull null
+                if (perfilId !in idsPerfiles) return@mapNotNull null
+                MetaAhorroEntity(
+                    id = id,
+                    nombre = dto.nombre,
+                    montoObjetivoCentavos = dto.montoObjetivoCentavos,
+                    montoAhorradoCentavos = dto.montoAhorradoCentavos,
+                    perfilId = perfilId,
+                    fechaLimiteEpochDay = dto.fechaLimiteEpochDay,
+                    colorHex = dto.colorHex,
+                    actualizadoEn = dto.actualizadoEn,
+                    eliminadoEn = dto.eliminadoEn,
+                    estadoSync = EstadoSincronizacion.SINCRONIZADO,
+                )
+            }
+
             // Insertar padres antes que hijos para respetar las claves foráneas.
             if (perfiles.isNotEmpty()) database.perfilDao().guardarTodos(perfiles)
             if (categorias.isNotEmpty()) database.categoriaDao().guardarTodos(categorias)
             if (metodosPago.isNotEmpty()) database.metodoPagoDao().guardarTodos(metodosPago)
             if (presupuestos.isNotEmpty()) database.presupuestoDao().guardarTodos(presupuestos)
             if (transacciones.isNotEmpty()) database.transaccionDao().guardarTodos(transacciones)
+            if (metasAhorro.isNotEmpty()) database.metaAhorroDao().guardarTodos(metasAhorro)
         }
     }
 
@@ -199,7 +235,8 @@ class FuenteDatosLocalSyncRoom(
             database.categoriaDao().contarPendientesSync() +
             database.metodoPagoDao().contarPendientesSync() +
             database.presupuestoDao().contarPendientesSync() +
-            database.transaccionDao().contarPendientesSync()
+            database.transaccionDao().contarPendientesSync() +
+            database.metaAhorroDao().contarPendientesSync()
     }
 
     private fun parsearUuid(valor: String): UUID? =

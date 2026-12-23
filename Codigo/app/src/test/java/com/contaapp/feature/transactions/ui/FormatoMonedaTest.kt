@@ -77,4 +77,25 @@ class FormatoMonedaTest {
             assertEquals(centavos, parsearMontoACentavos(formatearCentavosParaEntrada(centavos)))
         }
     }
+
+    @Test
+    fun `simboloMoneda y formatearMontoCentavos adaptan formato segun moneda del perfil`() {
+        assertEquals("$", simboloMoneda("COP"))
+        assertEquals("US$", simboloMoneda("USD"))
+        assertEquals("€", simboloMoneda("EUR"))
+        assertEquals("S/", simboloMoneda("PEN"))
+        assertEquals("MX$", simboloMoneda("MXN"))
+
+        assertEquals("US$ 1.250", formatearMontoCentavos(125_000L, moneda = "USD"))
+        assertEquals("+ € 500,50", formatearMontoCentavos(50_050L, TipoMovimiento.INGRESO, "EUR"))
+        assertEquals("- S/ 80", formatearMontoCentavos(8_000L, TipoMovimiento.EGRESO, "PEN"))
+        assertEquals("MX$ 300", formatearMontoCentavos(30_000L, TipoMovimiento.TRANSFERENCIA, "MXN"))
+    }
+
+    @Test
+    fun `parsearMontoACentavos limpia simbolos de moneda comunes`() {
+        assertEquals(5_000_000L, parsearMontoACentavos("US$ 50.000"))
+        assertEquals(12_050L, parsearMontoACentavos("€ 120,50"))
+        assertEquals(1_500_00L, parsearMontoACentavos("S/ 1.500"))
+    }
 }

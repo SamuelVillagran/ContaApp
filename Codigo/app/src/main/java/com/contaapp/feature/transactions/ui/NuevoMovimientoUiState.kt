@@ -48,6 +48,7 @@ data class NuevoMovimientoUiState(
     val rutaComprobante: String? = null,
     val escuchandoVoz: Boolean = false,
     val procesandoComprobante: Boolean = false,
+    val moneda: String = "COP",
 ) {
     val esEdicion: Boolean
         get() = transaccionEditandoId != null

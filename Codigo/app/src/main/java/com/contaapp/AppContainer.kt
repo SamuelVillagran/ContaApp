@@ -11,9 +11,11 @@ import com.contaapp.core.data.storage.AlmacenamientoExportacionAndroid
 import com.contaapp.core.domain.repository.BorradorVozRepository
 import com.contaapp.core.domain.repository.CatalogoRepository
 import com.contaapp.core.domain.repository.ExportadorExcel
+import com.contaapp.core.domain.repository.MetaAhorroRepository
 import com.contaapp.core.domain.repository.PresupuestoRepository
 import com.contaapp.core.domain.repository.SesionLocalRepository
 import com.contaapp.core.domain.repository.TransaccionRepository
+import com.contaapp.feature.budgets.data.MetaAhorroRepositoryRoom
 import com.contaapp.feature.budgets.data.PresupuestoRepositoryRoom
 import com.contaapp.feature.sync.data.AutorizadorGoogleDrive
 import com.contaapp.feature.sync.data.ClienteNubeDriveHttp
@@ -53,6 +55,12 @@ class AppContainer(context: Context) {
     val presupuestoRepository: PresupuestoRepository by lazy {
         PresupuestoRepositoryRoom(
             presupuestoDao = database.presupuestoDao(),
+        )
+    }
+
+    val metaAhorroRepository: MetaAhorroRepository by lazy {
+        MetaAhorroRepositoryRoom(
+            metaAhorroDao = database.metaAhorroDao(),
         )
     }
 

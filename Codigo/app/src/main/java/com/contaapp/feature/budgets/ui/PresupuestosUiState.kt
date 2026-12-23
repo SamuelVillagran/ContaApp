@@ -3,7 +3,13 @@ package com.contaapp.feature.budgets.ui
 import com.contaapp.feature.transactions.ui.EtiquetaCategoriaUi
 import com.contaapp.feature.transactions.ui.FiltroPerfilUi
 import com.contaapp.feature.transactions.ui.OpcionCatalogoUi
+import java.time.LocalDate
 import java.util.UUID
+
+enum class TabAhorroMetas {
+    PRESUPUESTOS,
+    METAS,
+}
 
 data class PresupuestoItemUi(
     val id: UUID,
@@ -14,6 +20,7 @@ data class PresupuestoItemUi(
     val perfilNombre: String,
     val limiteCentavos: Long,
     val gastadoCentavos: Long,
+    val moneda: String = "COP",
 ) {
     val progreso: Float
         get() = if (limiteCentavos > 0L) {
@@ -36,6 +43,38 @@ data class PresupuestoItemUi(
         get() = gastadoCentavos > limiteCentavos
 }
 
+data class MetaAhorroItemUi(
+    val id: UUID,
+    val nombre: String,
+    val perfilId: UUID,
+    val perfilNombre: String,
+    val moneda: String = "COP",
+    val montoObjetivoCentavos: Long,
+    val montoAhorradoCentavos: Long,
+    val fechaLimite: LocalDate? = null,
+    val colorHex: String = "#34D399",
+) {
+    val progreso: Float
+        get() = if (montoObjetivoCentavos > 0L) {
+            (montoAhorradoCentavos.toFloat() / montoObjetivoCentavos.toFloat()).coerceAtLeast(0f)
+        } else {
+            0f
+        }
+
+    val porcentaje: Int
+        get() = if (montoObjetivoCentavos > 0L) {
+            ((montoAhorradoCentavos * 100L) / montoObjetivoCentavos).toInt()
+        } else {
+            0
+        }
+
+    val faltanteCentavos: Long
+        get() = (montoObjetivoCentavos - montoAhorradoCentavos).coerceAtLeast(0L)
+
+    val completada: Boolean
+        get() = montoAhorradoCentavos >= montoObjetivoCentavos
+}
+
 data class PresupuestosUiState(
     val mes: Int,
     val anio: Int,
@@ -49,4 +88,12 @@ data class PresupuestosUiState(
     val mostrarDialogoPresupuesto: Boolean = false,
     val presupuestoEnEdicion: PresupuestoItemUi? = null,
     val errorDialogo: String? = null,
+    val tabActiva: TabAhorroMetas = TabAhorroMetas.PRESUPUESTOS,
+    val moneda: String = "COP",
+    val metas: List<MetaAhorroItemUi> = emptyList(),
+    val totalObjetivoMetasCentavos: Long = 0L,
+    val totalAhorradoMetasCentavos: Long = 0L,
+    val mostrarDialogoMeta: Boolean = false,
+    val metaEnEdicion: MetaAhorroItemUi? = null,
+    val metaParaAporte: MetaAhorroItemUi? = null,
 )

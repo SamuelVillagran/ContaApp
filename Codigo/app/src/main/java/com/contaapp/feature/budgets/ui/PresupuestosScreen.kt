@@ -3,6 +3,7 @@ package com.contaapp.feature.budgets.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -66,6 +67,7 @@ import com.contaapp.core.ui.theme.AcentoTealClaro
 import com.contaapp.core.ui.theme.BordeSutil
 import com.contaapp.core.ui.theme.ColorEgreso
 import com.contaapp.core.ui.theme.ColorEmpresa
+import com.contaapp.core.ui.theme.ColorIngreso
 import com.contaapp.core.ui.theme.ContaAppTheme
 import com.contaapp.core.ui.theme.FondoOscuro
 import com.contaapp.core.ui.theme.SuperficieOscura
@@ -80,7 +82,17 @@ import com.contaapp.feature.transactions.ui.OpcionCatalogoUi
 import com.contaapp.feature.transactions.ui.formatearCentavosParaEntrada
 import com.contaapp.feature.transactions.ui.formatearMontoCentavos
 import com.contaapp.feature.transactions.ui.nombreMes
+import com.contaapp.feature.transactions.ui.simboloMoneda
 import java.util.UUID
+
+private val COLORES_META = listOf(
+    "#34D399",
+    "#38BDF8",
+    "#4FB3BF",
+    "#F2B84B",
+    "#A78BFA",
+    "#E87A5D",
+)
 
 @Composable
 fun PresupuestosScreen(
@@ -96,8 +108,20 @@ fun PresupuestosScreen(
     onGuardarPresupuesto: (categoriaId: UUID, perfilId: UUID, limiteTexto: String) -> Unit,
     onEliminarPresupuesto: (UUID) -> Unit,
     modifier: Modifier = Modifier,
+    onSeleccionarTab: (TabAhorroMetas) -> Unit = {},
+    onAbrirNuevaMeta: () -> Unit = {},
+    onAbrirEditarMeta: (MetaAhorroItemUi) -> Unit = {},
+    onCerrarDialogoMeta: () -> Unit = {},
+    onGuardarMeta: (nombre: String, perfilId: UUID, objetivoTexto: String, ahorradoTexto: String, colorHex: String) -> Unit = { _, _, _, _, _ -> },
+    onAbrirAporteMeta: (MetaAhorroItemUi) -> Unit = {},
+    onCerrarAporteMeta: () -> Unit = {},
+    onRegistrarAporteMeta: (metaId: UUID, montoTexto: String, esRetiro: Boolean) -> Unit = { _, _, _ -> },
+    onEliminarMeta: (UUID) -> Unit = {},
 ) {
     var presupuestoPorEliminar by remember { mutableStateOf<PresupuestoItemUi?>(null) }
+    var metaPorEliminar by remember { mutableStateOf<MetaAhorroItemUi?>(null) }
+
+    val enMetas = state.tabActiva == TabAhorroMetas.METAS
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -109,7 +133,7 @@ fun PresupuestosScreen(
                 color = AcentoTeal,
             ) {
                 FloatingActionButton(
-                    onClick = onAbrirNuevo,
+                    onClick = if (enMetas) onAbrirNuevaMeta else onAbrirNuevo,
                     shape = RoundedCornerShape(16.dp),
                     containerColor = AcentoTeal,
                     contentColor = TextoPrimario,
@@ -117,7 +141,7 @@ fun PresupuestosScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Add,
-                        contentDescription = "Nuevo presupuesto",
+                        contentDescription = if (enMetas) "Nueva meta de ahorro" else "Nuevo presupuesto",
                     )
                 }
             }
@@ -157,21 +181,39 @@ fun PresupuestosScreen(
                 }
             }
 
-            SelectorPeriodoPresupuesto(
-                mes = state.mes,
-                anio = state.anio,
-                onAnterior = onMesAnterior,
-                onSiguiente = onMesSiguiente,
+            SelectorTabAhorroMetas(
+                tabActiva = state.tabActiva,
+                onSeleccionarTab = onSeleccionarTab,
                 modifier = Modifier.padding(horizontal = 20.dp),
             )
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
-            TarjetaResumenPresupuestos(
-                totalPresupuestado = state.totalPresupuestadoCentavos,
-                totalGastado = state.totalGastadoCentavos,
-                modifier = Modifier.padding(horizontal = 20.dp),
-            )
+            if (!enMetas) {
+                SelectorPeriodoPresupuesto(
+                    mes = state.mes,
+                    anio = state.anio,
+                    onAnterior = onMesAnterior,
+                    onSiguiente = onMesSiguiente,
+                    modifier = Modifier.padding(horizontal = 20.dp),
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                TarjetaResumenPresupuestos(
+                    totalPresupuestado = state.totalPresupuestadoCentavos,
+                    totalGastado = state.totalGastadoCentavos,
+                    moneda = state.moneda,
+                    modifier = Modifier.padding(horizontal = 20.dp),
+                )
+            } else {
+                TarjetaResumenMetas(
+                    totalAhorrado = state.totalAhorradoMetasCentavos,
+                    totalObjetivo = state.totalObjetivoMetasCentavos,
+                    moneda = state.moneda,
+                    modifier = Modifier.padding(horizontal = 20.dp),
+                )
+            }
 
             Spacer(modifier = Modifier.height(14.dp))
 
@@ -197,34 +239,69 @@ fun PresupuestosScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            if (state.presupuestos.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .padding(horizontal = 32.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "Aún no tienes presupuestos para este mes. Toca + para crear una meta.",
-                        color = TextoSecundario,
-                        fontSize = 14.sp,
-                    )
+            if (!enMetas) {
+                if (state.presupuestos.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(horizontal = 32.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "Aún no tienes presupuestos para este mes. Toca + para crear uno.",
+                            color = TextoSecundario,
+                            fontSize = 14.sp,
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 96.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(state.presupuestos, key = { it.id }) { item ->
+                            TarjetaPresupuestoItem(
+                                item = item,
+                                onEditar = { onAbrirEditar(item) },
+                                onSolicitarEliminar = { presupuestoPorEliminar = item },
+                            )
+                        }
+                    }
                 }
             } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 96.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    items(state.presupuestos, key = { it.id }) { item ->
-                        TarjetaPresupuestoItem(
-                            item = item,
-                            onEditar = { onAbrirEditar(item) },
-                            onSolicitarEliminar = { presupuestoPorEliminar = item },
+                if (state.metas.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(horizontal = 32.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "Aún no tienes metas de ahorro. Toca + para crear tu primera meta.",
+                            color = TextoSecundario,
+                            fontSize = 14.sp,
                         )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 96.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(state.metas, key = { it.id }) { meta ->
+                            TarjetaMetaAhorroItem(
+                                meta = meta,
+                                onAportar = { onAbrirAporteMeta(meta) },
+                                onEditar = { onAbrirEditarMeta(meta) },
+                                onSolicitarEliminar = { metaPorEliminar = meta },
+                            )
+                        }
                     }
                 }
             }
@@ -237,9 +314,34 @@ fun PresupuestosScreen(
             categorias = state.categoriasEgreso,
             perfiles = state.perfiles,
             perfilInicialId = state.filtroPerfilId,
+            moneda = state.moneda,
             mensajeError = state.errorDialogo,
             onCerrar = onCerrarDialogo,
             onGuardar = onGuardarPresupuesto,
+        )
+    }
+
+    if (state.mostrarDialogoMeta) {
+        DialogoMetaAhorro(
+            metaEnEdicion = state.metaEnEdicion,
+            perfiles = state.perfiles,
+            perfilInicialId = state.filtroPerfilId,
+            moneda = state.moneda,
+            mensajeError = state.errorDialogo,
+            onCerrar = onCerrarDialogoMeta,
+            onGuardar = onGuardarMeta,
+        )
+    }
+
+    val metaAporte = state.metaParaAporte
+    if (metaAporte != null) {
+        DialogoAporteMeta(
+            meta = metaAporte,
+            mensajeError = state.errorDialogo,
+            onCerrar = onCerrarAporteMeta,
+            onConfirmar = { montoTexto, esRetiro ->
+                onRegistrarAporteMeta(metaAporte.id, montoTexto, esRetiro)
+            },
         )
     }
 
@@ -270,6 +372,86 @@ fun PresupuestosScreen(
                 }
             },
         )
+    }
+
+    val metaAEliminar = metaPorEliminar
+    if (metaAEliminar != null) {
+        AlertDialog(
+            onDismissRequest = { metaPorEliminar = null },
+            containerColor = SuperficieOscura,
+            titleContentColor = TextoPrimario,
+            textContentColor = TextoSecundario,
+            title = { Text("Eliminar meta de ahorro", fontWeight = FontWeight.SemiBold) },
+            text = {
+                Text("¿Seguro que deseas eliminar la meta \"${metaAEliminar.nombre}\" (${metaAEliminar.perfilNombre})?")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        metaPorEliminar = null
+                        onEliminarMeta(metaAEliminar.id)
+                    },
+                ) {
+                    Text("Eliminar", color = ColorEgreso, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { metaPorEliminar = null }) {
+                    Text("Cancelar", color = TextoSecundario)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun SelectorTabAhorroMetas(
+    tabActiva: TabAhorroMetas,
+    onSeleccionarTab: (TabAhorroMetas) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = SuperficieOscura,
+        border = BorderStroke(1.dp, BordeSutil),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            listOf(
+                TabAhorroMetas.PRESUPUESTOS to "Presupuestos",
+                TabAhorroMetas.METAS to "Metas de ahorro",
+            ).forEach { (tab, etiqueta) ->
+                val seleccionada = tabActiva == tab
+                Surface(
+                    shape = RoundedCornerShape(9.dp),
+                    color = if (seleccionada) AcentoTeal else Color.Transparent,
+                    border = if (seleccionada) BorderStroke(1.dp, AcentoTealBorde) else null,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(9.dp))
+                        .clickable { onSeleccionarTab(tab) },
+                ) {
+                    Box(
+                        modifier = Modifier.padding(vertical = 9.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = etiqueta,
+                            color = if (seleccionada) TextoPrimario else TextoSecundario,
+                            fontSize = 13.sp,
+                            fontWeight = if (seleccionada) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -314,6 +496,7 @@ private fun SelectorPeriodoPresupuesto(
 private fun TarjetaResumenPresupuestos(
     totalPresupuestado: Long,
     totalGastado: Long,
+    moneda: String,
     modifier: Modifier = Modifier,
 ) {
     val restante = totalPresupuestado - totalGastado
@@ -343,16 +526,16 @@ private fun TarjetaResumenPresupuestos(
                 verticalAlignment = Alignment.Bottom,
             ) {
                 Text(
-                    text = formatearMontoCentavos(totalPresupuestado),
+                    text = formatearMontoCentavos(totalPresupuestado, moneda = moneda),
                     color = TextoPrimario,
                     fontSize = 26.sp,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
                     text = if (restante >= 0L) {
-                        "Disponible ${formatearMontoCentavos(restante)}"
+                        "Disponible ${formatearMontoCentavos(restante, moneda = moneda)}"
                     } else {
-                        "Excedido ${formatearMontoCentavos(-restante)}"
+                        "Excedido ${formatearMontoCentavos(-restante, moneda = moneda)}"
                     },
                     color = if (restante >= 0L) TextoSecundario else ColorEgreso,
                     fontSize = 12.sp,
@@ -380,7 +563,81 @@ private fun TarjetaResumenPresupuestos(
             }
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Gastado: ${formatearMontoCentavos(totalGastado)}",
+                text = "Gastado: ${formatearMontoCentavos(totalGastado, moneda = moneda)}",
+                color = TextoSecundario,
+                fontSize = 12.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TarjetaResumenMetas(
+    totalAhorrado: Long,
+    totalObjetivo: Long,
+    moneda: String,
+    modifier: Modifier = Modifier,
+) {
+    val progreso = if (totalObjetivo > 0L) {
+        (totalAhorrado.toFloat() / totalObjetivo.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val faltante = (totalObjetivo - totalAhorrado).coerceAtLeast(0L)
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = SuperficieOscura,
+        border = BorderStroke(1.dp, BordeSutil),
+    ) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Text(text = "Ahorro acumulado", color = TextoSecundario, fontSize = 13.sp)
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                Text(
+                    text = formatearMontoCentavos(totalAhorrado, moneda = moneda),
+                    color = ColorIngreso,
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = if (totalObjetivo > 0L && faltante == 0L) {
+                        "¡Todo cumplido!"
+                    } else {
+                        "Falta ${formatearMontoCentavos(faltante, moneda = moneda)}"
+                    },
+                    color = if (totalObjetivo > 0L && faltante == 0L) ColorIngreso else TextoSecundario,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(8.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(SuperficieVariante),
+            ) {
+                if (progreso > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(progreso)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(50))
+                            .background(ColorIngreso),
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Objetivo total: ${formatearMontoCentavos(totalObjetivo, moneda = moneda)}",
                 color = TextoSecundario,
                 fontSize = 12.sp,
             )
@@ -489,7 +746,7 @@ private fun TarjetaPresupuestoItem(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "${formatearMontoCentavos(item.gastadoCentavos)} de ${formatearMontoCentavos(item.limiteCentavos)}",
+                    text = "${formatearMontoCentavos(item.gastadoCentavos, moneda = item.moneda)} de ${formatearMontoCentavos(item.limiteCentavos, moneda = item.moneda)}",
                     color = TextoSecundario,
                     fontSize = 12.sp,
                 )
@@ -499,6 +756,141 @@ private fun TarjetaPresupuestoItem(
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TarjetaMetaAhorroItem(
+    meta: MetaAhorroItemUi,
+    onAportar: () -> Unit,
+    onEditar: () -> Unit,
+    onSolicitarEliminar: () -> Unit,
+) {
+    val colorMeta = parsearColorHex(meta.colorHex)
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = SuperficieTarjetaItem,
+        border = BorderStroke(1.dp, BordeSutil),
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(colorMeta),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = meta.nombre,
+                            color = TextoPrimario,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (meta.completada) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = ColorIngreso.copy(alpha = 0.18f),
+                            ) {
+                                Text(
+                                    text = "Completada",
+                                    color = ColorIngreso,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                    Text(text = meta.perfilNombre, color = TextoSecundario, fontSize = 12.sp)
+                }
+                IconButton(onClick = onEditar, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        imageVector = Icons.Outlined.Edit,
+                        contentDescription = "Editar meta",
+                        tint = TextoSecundario,
+                        modifier = Modifier.size(17.dp),
+                    )
+                }
+                IconButton(onClick = onSolicitarEliminar, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        imageVector = Icons.Outlined.Delete,
+                        contentDescription = "Eliminar meta",
+                        tint = ColorEgreso,
+                        modifier = Modifier.size(17.dp),
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(7.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(SuperficieVariante),
+            ) {
+                val fraccion = meta.progreso.coerceIn(0f, 1f)
+                if (fraccion > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(fraccion)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(50))
+                            .background(colorMeta),
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${formatearMontoCentavos(meta.montoAhorradoCentavos, moneda = meta.moneda)} de ${formatearMontoCentavos(meta.montoObjetivoCentavos, moneda = meta.moneda)}",
+                        color = TextoSecundario,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "${meta.porcentaje}% completado",
+                        color = colorMeta,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = AcentoTeal,
+                    border = BorderStroke(1.dp, AcentoTealBorde),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onAportar),
+                ) {
+                    Text(
+                        text = "+ Aportar",
+                        color = TextoPrimario,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    )
+                }
             }
         }
     }
@@ -534,6 +926,7 @@ private fun DialogoPresupuesto(
     categorias: List<EtiquetaCategoriaUi>,
     perfiles: List<OpcionCatalogoUi>,
     perfilInicialId: UUID?,
+    moneda: String,
     mensajeError: String?,
     onCerrar: () -> Unit,
     onGuardar: (categoriaId: UUID, perfilId: UUID, limiteTexto: String) -> Unit,
@@ -629,36 +1022,12 @@ private fun DialogoPresupuesto(
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(text = "Límite mensual", color = TextoSecundario, fontSize = 12.sp)
                 Spacer(modifier = Modifier.height(6.dp))
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = SuperficieTarjetaItem,
-                    border = BorderStroke(1.dp, BordeSutil),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("$", color = TextoSecundario, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Box(modifier = Modifier.weight(1f)) {
-                            if (limiteTexto.isEmpty()) {
-                                Text("Ej. 500.000", color = TextoSecundario, fontSize = 14.sp)
-                            }
-                            BasicTextField(
-                                value = limiteTexto,
-                                onValueChange = { limiteTexto = it },
-                                singleLine = true,
-                                cursorBrush = SolidColor(AcentoTealClaro),
-                                textStyle = TextStyle(color = TextoPrimario, fontSize = 14.sp),
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                    }
-                }
+                CampoMontoDialogo(
+                    valor = limiteTexto,
+                    simbolo = simboloMoneda(moneda),
+                    placeholder = "Ej. 500.000",
+                    onCambiar = { limiteTexto = it },
+                )
 
                 if (mensajeError != null) {
                     Spacer(modifier = Modifier.height(6.dp))
@@ -689,6 +1058,318 @@ private fun DialogoPresupuesto(
             }
         },
     )
+}
+
+@Composable
+private fun DialogoMetaAhorro(
+    metaEnEdicion: MetaAhorroItemUi?,
+    perfiles: List<OpcionCatalogoUi>,
+    perfilInicialId: UUID?,
+    moneda: String,
+    mensajeError: String?,
+    onCerrar: () -> Unit,
+    onGuardar: (nombre: String, perfilId: UUID, objetivoTexto: String, ahorradoTexto: String, colorHex: String) -> Unit,
+) {
+    var nombre by remember(metaEnEdicion?.id) {
+        mutableStateOf(metaEnEdicion?.nombre.orEmpty())
+    }
+    var perfilId by remember(metaEnEdicion?.id, perfiles) {
+        mutableStateOf(
+            metaEnEdicion?.perfilId
+                ?: perfilInicialId?.takeIf { id -> perfiles.any { it.id == id } }
+                ?: perfiles.firstOrNull()?.id,
+        )
+    }
+    var objetivoTexto by remember(metaEnEdicion?.id) {
+        mutableStateOf(
+            metaEnEdicion?.let { formatearCentavosParaEntrada(it.montoObjetivoCentavos) }.orEmpty(),
+        )
+    }
+    var ahorradoTexto by remember(metaEnEdicion?.id) {
+        mutableStateOf(
+            metaEnEdicion?.takeIf { it.montoAhorradoCentavos > 0L }
+                ?.let { formatearCentavosParaEntrada(it.montoAhorradoCentavos) }
+                .orEmpty(),
+        )
+    }
+    var colorHex by remember(metaEnEdicion?.id) {
+        mutableStateOf(metaEnEdicion?.colorHex ?: COLORES_META.first())
+    }
+
+    AlertDialog(
+        onDismissRequest = onCerrar,
+        containerColor = SuperficieOscura,
+        titleContentColor = TextoPrimario,
+        textContentColor = TextoSecundario,
+        title = {
+            Text(
+                text = if (metaEnEdicion != null) "Editar meta" else "Nueva meta de ahorro",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(text = "Nombre", color = TextoSecundario, fontSize = 12.sp)
+                Spacer(modifier = Modifier.height(6.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = SuperficieTarjetaItem,
+                    border = BorderStroke(1.dp, BordeSutil),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                    ) {
+                        if (nombre.isEmpty()) {
+                            Text("Ej. Fondo de emergencia", color = TextoSecundario, fontSize = 14.sp)
+                        }
+                        BasicTextField(
+                            value = nombre,
+                            onValueChange = { nombre = it },
+                            singleLine = true,
+                            cursorBrush = SolidColor(AcentoTealClaro),
+                            textStyle = TextStyle(color = TextoPrimario, fontSize = 14.sp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(text = "Perfil", color = TextoSecundario, fontSize = 12.sp)
+                Spacer(modifier = Modifier.height(6.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(perfiles, key = { it.id }) { perfil ->
+                        val sel = perfil.id == perfilId
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (sel) AcentoTeal else SuperficieTarjetaItem,
+                            border = BorderStroke(1.dp, if (sel) AcentoTealBorde else BordeSutil),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { perfilId = perfil.id },
+                        ) {
+                            Text(
+                                text = perfil.nombre,
+                                color = if (sel) TextoPrimario else TextoSecundario,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(text = "Monto objetivo", color = TextoSecundario, fontSize = 12.sp)
+                Spacer(modifier = Modifier.height(6.dp))
+                CampoMontoDialogo(
+                    valor = objetivoTexto,
+                    simbolo = simboloMoneda(moneda),
+                    placeholder = "Ej. 2.000.000",
+                    onCambiar = { objetivoTexto = it },
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = if (metaEnEdicion != null) "Monto ahorrado actual" else "Ahorro inicial (opcional)",
+                    color = TextoSecundario,
+                    fontSize = 12.sp,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                CampoMontoDialogo(
+                    valor = ahorradoTexto,
+                    simbolo = simboloMoneda(moneda),
+                    placeholder = "0",
+                    onCambiar = { ahorradoTexto = it },
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(text = "Color", color = TextoSecundario, fontSize = 12.sp)
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    COLORES_META.forEach { hex ->
+                        val seleccionado = hex.equals(colorHex, ignoreCase = true)
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(parsearColorHex(hex))
+                                .border(
+                                    width = if (seleccionado) 2.5.dp else 0.dp,
+                                    color = if (seleccionado) TextoPrimario else Color.Transparent,
+                                    shape = CircleShape,
+                                )
+                                .clickable { colorHex = hex },
+                        )
+                    }
+                }
+
+                if (mensajeError != null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(text = mensajeError, color = ColorEgreso, fontSize = 12.sp)
+                }
+            }
+        },
+        confirmButton = {
+            val habilitado = nombre.isNotBlank() && perfilId != null && objetivoTexto.isNotBlank()
+            TextButton(
+                onClick = {
+                    val perf = perfilId ?: return@TextButton
+                    onGuardar(nombre, perf, objetivoTexto, ahorradoTexto, colorHex)
+                },
+                enabled = habilitado,
+            ) {
+                Text(
+                    text = if (metaEnEdicion != null) "Guardar" else "Crear",
+                    color = if (habilitado) AcentoTealClaro else TextoSecundario,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onCerrar) {
+                Text("Cancelar", color = TextoSecundario)
+            }
+        },
+    )
+}
+
+@Composable
+private fun DialogoAporteMeta(
+    meta: MetaAhorroItemUi,
+    mensajeError: String?,
+    onCerrar: () -> Unit,
+    onConfirmar: (montoTexto: String, esRetiro: Boolean) -> Unit,
+) {
+    var esRetiro by remember(meta.id) { mutableStateOf(false) }
+    var montoTexto by remember(meta.id) { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onCerrar,
+        containerColor = SuperficieOscura,
+        titleContentColor = TextoPrimario,
+        textContentColor = TextoSecundario,
+        title = {
+            Text(
+                text = meta.nombre,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "Ahorrado: ${formatearMontoCentavos(meta.montoAhorradoCentavos, moneda = meta.moneda)} / ${formatearMontoCentavos(meta.montoObjetivoCentavos, moneda = meta.moneda)}",
+                    color = TextoSecundario,
+                    fontSize = 12.sp,
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = SuperficieTarjetaItem,
+                    border = BorderStroke(1.dp, BordeSutil),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(modifier = Modifier.padding(3.dp)) {
+                        listOf(false to "Aportar", true to "Retirar").forEach { (retiro, etiqueta) ->
+                            val sel = esRetiro == retiro
+                            val colorActivo = if (retiro) ColorEgreso else AcentoTeal
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (sel) colorActivo else Color.Transparent,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { esRetiro = retiro },
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(vertical = 7.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = etiqueta,
+                                        color = if (sel) TextoPrimario else TextoSecundario,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (sel) FontWeight.Medium else FontWeight.Normal,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                CampoMontoDialogo(
+                    valor = montoTexto,
+                    simbolo = simboloMoneda(meta.moneda),
+                    placeholder = "Ej. 100.000",
+                    onCambiar = { montoTexto = it },
+                )
+                if (mensajeError != null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(text = mensajeError, color = ColorEgreso, fontSize = 12.sp)
+                }
+            }
+        },
+        confirmButton = {
+            val habilitado = montoTexto.isNotBlank()
+            TextButton(
+                onClick = { onConfirmar(montoTexto, esRetiro) },
+                enabled = habilitado,
+            ) {
+                Text(
+                    text = if (esRetiro) "Retirar" else "Aportar",
+                    color = if (habilitado) (if (esRetiro) ColorEgreso else AcentoTealClaro) else TextoSecundario,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onCerrar) {
+                Text("Cancelar", color = TextoSecundario)
+            }
+        },
+    )
+}
+
+@Composable
+private fun CampoMontoDialogo(
+    valor: String,
+    simbolo: String,
+    placeholder: String,
+    onCambiar: (String) -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = SuperficieTarjetaItem,
+        border = BorderStroke(1.dp, BordeSutil),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(simbolo, color = TextoSecundario, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(modifier = Modifier.width(6.dp))
+            Box(modifier = Modifier.weight(1f)) {
+                if (valor.isEmpty()) {
+                    Text(placeholder, color = TextoSecundario, fontSize = 14.sp)
+                }
+                BasicTextField(
+                    value = valor,
+                    onValueChange = onCambiar,
+                    singleLine = true,
+                    cursorBrush = SolidColor(AcentoTealClaro),
+                    textStyle = TextStyle(color = TextoPrimario, fontSize = 14.sp),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
 }
 
 @Composable

@@ -222,6 +222,7 @@ class InicioViewModel(
                 montoCentavos = transaccion.montoCentavos,
                 tipo = transaccion.tipo,
                 colorHex = categoria?.colorHex ?: COLOR_RESPALDO_HEX,
+                moneda = transaccion.moneda,
             )
         }
 
@@ -319,6 +320,9 @@ class InicioViewModel(
                 }
         }
 
+        val perfilActivoRegistros = perfiles.firstOrNull { it.id == filtroPerfilId }
+        val monedaRegistros = perfilActivoRegistros?.moneda ?: perfiles.firstOrNull()?.moneda ?: MONEDA_RESPALDO
+
         RegistrosUiState(
             anios = listaAnios,
             anioSeleccionado = anioSeleccionado,
@@ -327,6 +331,7 @@ class InicioViewModel(
             filtros = perfiles.map { FiltroPerfilUi(id = it.id, nombre = it.nombre) },
             filtroPerfilId = filtroPerfilId,
             mesesDelAnio = mesesDelAnio,
+            moneda = monedaRegistros,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -493,6 +498,7 @@ class InicioViewModel(
                 ?: opcionesMetodos.firstOrNull()?.id,
             rutaComprobante = transaccion.rutaComprobante,
             tieneComprobanteAdjunto = transaccion.rutaComprobante != null,
+            moneda = transaccion.moneda,
         )
         mostrarNuevoMovimiento.value = true
     }
@@ -506,6 +512,10 @@ class InicioViewModel(
         val perfilInicialId = sesionLocalRepository.estadoSesion.value.perfilActivoId
             ?.takeIf { id -> opcionesPerfiles.any { it.id == id } }
             ?: opcionesPerfiles.firstOrNull()?.id
+        val monedaInicial = perfilesState.value
+            .firstOrNull { it.id == perfilInicialId }
+            ?.moneda
+            ?: MONEDA_RESPALDO
 
         _nuevoMovimientoState.value = NuevoMovimientoUiState(
             tipo = tipoInicial,
@@ -516,6 +526,7 @@ class InicioViewModel(
             perfilSeleccionadoId = perfilInicialId,
             metodosPago = opcionesMetodos,
             metodoPagoSeleccionadoId = opcionesMetodos.firstOrNull()?.id,
+            moneda = monedaInicial,
         )
         mostrarNuevoMovimiento.value = true
     }
@@ -556,8 +567,9 @@ class InicioViewModel(
     }
 
     fun seleccionarPerfilMovimiento(perfilId: UUID) {
+        val monedaPerfil = perfilesState.value.firstOrNull { it.id == perfilId }?.moneda ?: MONEDA_RESPALDO
         _nuevoMovimientoState.update { actual ->
-            actual.copy(perfilSeleccionadoId = perfilId, mensajeAviso = null)
+            actual.copy(perfilSeleccionadoId = perfilId, moneda = monedaPerfil, mensajeAviso = null)
         }
     }
 
@@ -818,6 +830,8 @@ class InicioViewModel(
             transcripcion = transcripcion,
             categorias = categoriasState.value,
             hoy = fechaActual(),
+            perfiles = perfilesState.value,
+            metodosPago = metodosPagoState.value,
         ) ?: run {
             _nuevoMovimientoState.update {
                 it.copy(
@@ -947,6 +961,16 @@ class InicioViewModel(
                 ?.let(::formatearCentavosParaEntrada)
                 ?: actual.montoTexto
             val descripcionFinal = analisis.descripcionSugerida.ifBlank { actual.descripcion }
+            val perfilIdFinal = analisis.perfilSugeridoId
+                ?.takeIf { id -> perfilesState.value.any { it.id == id } }
+                ?: actual.perfilSeleccionadoId
+            val monedaFinal = perfilesState.value
+                .firstOrNull { it.id == perfilIdFinal }
+                ?.moneda
+                ?: actual.moneda
+            val metodoPagoIdFinal = analisis.metodoPagoSugeridoId
+                ?.takeIf { id -> metodosPagoState.value.any { it.id == id } }
+                ?: actual.metodoPagoSeleccionadoId
 
             actual.copy(
                 tipo = tipoFinal,
@@ -955,6 +979,9 @@ class InicioViewModel(
                 montoTexto = montoFinal,
                 descripcion = descripcionFinal,
                 fechaSeleccionada = analisis.fechaSugerida ?: actual.fechaSeleccionada,
+                perfilSeleccionadoId = perfilIdFinal,
+                moneda = monedaFinal,
+                metodoPagoSeleccionadoId = metodoPagoIdFinal,
                 escuchandoVoz = escuchandoVoz,
                 procesandoComprobante = false,
                 mensajeAviso = mensajeExito,

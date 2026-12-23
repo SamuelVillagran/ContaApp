@@ -3,16 +3,19 @@ package com.contaapp.core.data.local.mapper
 import com.contaapp.core.data.local.entity.BorradorVozEntity
 import com.contaapp.core.data.local.entity.CategoriaEntity
 import com.contaapp.core.data.local.entity.EstadoSincronizacion
+import com.contaapp.core.data.local.entity.MetaAhorroEntity
 import com.contaapp.core.data.local.entity.MetodoPagoEntity
 import com.contaapp.core.data.local.entity.PerfilEntity
 import com.contaapp.core.data.local.entity.PresupuestoEntity
 import com.contaapp.core.data.local.entity.TransaccionEntity
 import com.contaapp.core.domain.model.BorradorVoz
 import com.contaapp.core.domain.model.Categoria
+import com.contaapp.core.domain.model.MetaAhorro
 import com.contaapp.core.domain.model.MetodoPago
 import com.contaapp.core.domain.model.Perfil
 import com.contaapp.core.domain.model.Presupuesto
 import com.contaapp.core.domain.model.Transaccion
+import java.time.LocalDate
 
 fun PerfilEntity.aDominio(): Perfil = Perfil(
     id = id,
@@ -154,4 +157,31 @@ fun BorradorVoz.aEntidad(
     categoriaSugeridaId = categoriaSugeridaId,
     creadoEn = creadoEn,
     eliminadoEn = eliminadoEn,
+)
+
+fun MetaAhorroEntity.aDominio(): MetaAhorro = MetaAhorro(
+    id = id,
+    nombre = nombre,
+    montoObjetivoCentavos = montoObjetivoCentavos,
+    montoAhorradoCentavos = montoAhorradoCentavos,
+    perfilId = perfilId,
+    fechaLimite = fechaLimiteEpochDay?.let(LocalDate::ofEpochDay),
+    colorHex = colorHex,
+)
+
+fun MetaAhorro.aEntidad(
+    actualizadoEn: Long = System.currentTimeMillis(),
+    eliminadoEn: Long? = null,
+    estadoSync: EstadoSincronizacion = EstadoSincronizacion.PENDIENTE_SUBIDA,
+): MetaAhorroEntity = MetaAhorroEntity(
+    id = id,
+    nombre = nombre,
+    montoObjetivoCentavos = montoObjetivoCentavos,
+    montoAhorradoCentavos = montoAhorradoCentavos,
+    perfilId = perfilId,
+    fechaLimiteEpochDay = fechaLimite?.toEpochDay(),
+    colorHex = colorHex,
+    actualizadoEn = actualizadoEn,
+    eliminadoEn = eliminadoEn,
+    estadoSync = estadoSync,
 )

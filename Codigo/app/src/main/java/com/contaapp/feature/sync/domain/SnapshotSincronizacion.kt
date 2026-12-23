@@ -11,6 +11,7 @@ data class SnapshotSincronizacion(
     val metodosPago: List<MetodoPagoSyncDto> = emptyList(),
     val presupuestos: List<PresupuestoSyncDto> = emptyList(),
     val transacciones: List<TransaccionSyncDto> = emptyList(),
+    val metasAhorro: List<MetaAhorroSyncDto> = emptyList(),
 ) {
     companion object {
         const val VERSION_ACTUAL = 1
@@ -68,6 +69,19 @@ data class TransaccionSyncDto(
     val categoriaId: String,
     val perfilId: String,
     val metodoPagoId: String,
+    val actualizadoEn: Long,
+    val eliminadoEn: Long? = null,
+)
+
+@Serializable
+data class MetaAhorroSyncDto(
+    val id: String,
+    val nombre: String,
+    val montoObjetivoCentavos: Long,
+    val montoAhorradoCentavos: Long,
+    val perfilId: String,
+    val fechaLimiteEpochDay: Long? = null,
+    val colorHex: String,
     val actualizadoEn: Long,
     val eliminadoEn: Long? = null,
 )
